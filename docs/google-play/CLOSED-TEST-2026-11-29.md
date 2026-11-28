@@ -12,8 +12,24 @@
   `413e27ca021e5f3e7e873d4ac3a4f4bc16045f781e6cfd310b167d239570ae79`.
   ZIP CRC and detached CMS signature checks passed. This is not proof of Play
   signing, delivery, or Android installation.
+- Play accepted the bundle, reporting version code 7, minimum SDK 24 and target
+  SDK 36. Saved the Korean release notes and re-opened Alpha to verify that the
+  `0.1.4 (7) | Android Closed Beta` draft persisted. The track is inactive.
 - Console showed 9/11 setup items, no opt-ins, and a disabled opt-in link.
   Do not paste the disabled URL into production settings or distribute it.
+- Read-only [release preview](https://play.google.com/console/u/1/developers/7707482448795132061/app/4975788258134910868/tracks/4698947758446710548/releases/1/review)
+  blocked saving on app setup and full description. Korean full description is
+  already present in the [store listing draft](https://play.google.com/console/u/1/developers/7707482448795132061/app/4975788258134910868/store-listings/default/edit);
+  the listing still lacks current Android screenshots. No tester assigned and
+  no deobfuscation mapping attached were warnings. Nothing was sent for review.
+
+## Landing verification
+
+Local API: 761 passed, 47 skipped (including opt-in real PostgreSQL checks).
+Admin type check and six landing unit checks passed. Isolated Chromium verified
+both the guide and application flow at four mobile/desktop viewports. No real
+application, invitation, email or Play opt-in was made. The production landing
+still serves the APK-era flow; the new Play instructions are local only.
 
 ## Before submission
 
@@ -37,6 +53,25 @@
    use as separate signals.
 5. Only then switch the landing to the Play guide and open intake with the new
    approved notice. See [activation runbook](../beta-landing/README.md).
+
+### Data safety worksheet delta (not submitted)
+
+Reviewed the source shipped in `f135872`. All six entries below have evidence
+of collection beyond ephemeral processing. "Shared" is not yet classified.
+
+| Data | Requiredness supported by the code | Purpose |
+| --- | --- | --- |
+| Photos | Optional | App functionality; revisit personalization if body-photo coaching is active |
+| Health | Required for first plan | App functionality, personalization |
+| Fitness | Required for first plan | App functionality, personalization |
+| App interactions | Optional first-party telemetry, with analytics consent | Analytics |
+| Other user-generated content | Optional edited meal name | App functionality |
+| Diagnostics | Optional first-party error codes, with analytics consent | Analytics |
+
+Also reconcile the persistent app-session identifier with Google's separate
+"Device or other IDs" classification, and cross-check provider-side access and
+error logs with analytics disabled. Hosting deletion pages returned HTTP 200;
+that only verifies reachability, not behavior or retention fulfillment.
 
 Google references: [closed testing and opt-in](https://support.google.com/googleplay/android-developer/answer/9845334?hl=en),
 [Personal account testing requirement](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en),
