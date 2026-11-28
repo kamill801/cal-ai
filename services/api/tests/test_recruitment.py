@@ -29,7 +29,7 @@ NOW = datetime(2026, 11, 18, 6, 0, tzinfo=UTC)
 def recruitment_environment(monkeypatch):
     for key in ("BETA_RECRUITMENT_ENABLED", "BETA_RECRUITMENT_RETENTION_ENABLED",
                 "BETA_RECRUITMENT_POLICY_APPROVED_VERSION", "BETA_RECRUITMENT_RETENTION_DAYS",
-                "BETA_ANDROID_INSTALL_URL", "BETA_RECRUITMENT_PUBLIC_ORIGIN", "APP_ENV", "VERCEL_ENV",
+                "BETA_ANDROID_INSTALL_URL", "BETA_PLAY_CLOSED_TEST_URL", "BETA_RECRUITMENT_PUBLIC_ORIGIN", "APP_ENV", "VERCEL_ENV",
                 "VERCEL", "ENVIRONMENT"):
         monkeypatch.delenv(key, raising=False)
 
@@ -39,6 +39,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv("BETA_RECRUITMENT_ENABLED", "true")
     monkeypatch.setenv("BETA_RECRUITMENT_RETENTION_ENABLED", "true")
     monkeypatch.setenv("BETA_RECRUITMENT_POLICY_APPROVED_VERSION", POLICY_VERSION)
+    monkeypatch.setenv("BETA_PLAY_CLOSED_TEST_URL", recruitment.PLAY_TEST_URL)
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def test_default_closed_config_and_post_do_not_touch_database(client, monkeypatc
     monkeypatch.setattr(recruitment, "get_recruitment_repository", lambda *a: pytest.fail("must not open DB"))
     config = client.get("/recruitment/config")
     assert config.json() == {"accepting": False, "policy_version": POLICY_VERSION, "retention_days": 30,
-                             "delivery": "on_page", "min_age": 18, "platform": "android",
+                             "delivery": "play_invitation", "play_test_url": None, "min_age": 18, "platform": "android",
                              "support_email": "areche.ai.kr@gmail.com"}
     assert_private(config)
     response = post(client)
@@ -80,10 +81,11 @@ def test_default_closed_config_and_post_do_not_touch_database(client, monkeypatc
     assert not path.parent.exists()
 
 
-def test_open_config_also_never_accesses_database_or_reveals_link(client, enabled, monkeypatch):
+def test_open_config_exposes_only_public_play_link_without_database_access(client, enabled, monkeypatch):
     monkeypatch.setattr(recruitment, "get_recruitment_repository", lambda *a: pytest.fail("config DB access"))
     response = client.get("/recruitment/config")
     assert response.json()["accepting"] is True
+    assert response.json()["play_test_url"] == recruitment.PLAY_TEST_URL
     assert "expo.dev" not in response.text and "install_url" not in response.json()
     assert_private(response)
 
@@ -185,33 +187,32 @@ def test_retention_change_between_notice_and_submit_fails_closed(client, enabled
 
 
 @pytest.mark.parametrize("url", [
-    "", recruitment.DEFAULT_INSTALL_URL.replace("https:", "http:"),
-    recruitment.DEFAULT_INSTALL_URL + "?token=private", recruitment.DEFAULT_INSTALL_URL + "#private",
-    recruitment.DEFAULT_INSTALL_URL + "?", recruitment.DEFAULT_INSTALL_URL + "#",
-    recruitment.DEFAULT_INSTALL_URL.replace("expo.dev/", "expo.dev.attacker.invalid/"),
-    recruitment.DEFAULT_INSTALL_URL.replace("expo.dev/", "user:private@expo.dev/"),
-    recruitment.DEFAULT_INSTALL_URL.replace("expo.dev/", "expo.dev:443/"),
-    recruitment.DEFAULT_INSTALL_URL.replace("arche-trustfirstnutrition", "other-account"),
-    recruitment.DEFAULT_INSTALL_URL.replace("/trust-first-nutrition/", "/other-project/"),
-    recruitment.DEFAULT_INSTALL_URL.replace("0ed6f218-7210-4ecf-9238-c522fa669bed", "not-a-uuid"),
-    recruitment.DEFAULT_INSTALL_URL + "/", recruitment.DEFAULT_INSTALL_URL + "\n",
+    "", recruitment.PLAY_TEST_URL.replace("https:", "http:"),
+    recruitment.PLAY_TEST_URL + "?token=private", recruitment.PLAY_TEST_URL + "#private",
+    recruitment.PLAY_TEST_URL + "?", recruitment.PLAY_TEST_URL + "#",
+    recruitment.PLAY_TEST_URL.replace("google.com/", "google.com.attacker.invalid/"),
+    recruitment.PLAY_TEST_URL.replace("play.google.com/", "user:private@play.google.com/"),
+    recruitment.PLAY_TEST_URL.replace("play.google.com/", "play.google.com:443/"),
+    recruitment.PLAY_TEST_URL.replace("com.trustfirstnutrition.app", "com.other.app"),
+    recruitment.PLAY_TEST_URL + "/", recruitment.PLAY_TEST_URL + "\n",
+    "https://expo.dev/accounts/arche-trustfirstnutrition/projects/trust-first-nutrition/builds/0ed6f218-7210-4ecf-9238-c522fa669bed",
 ])
 def test_invalid_install_urls_close_without_leak(client, enabled, monkeypatch, url):
+    monkeypatch.setenv("BETA_PLAY_CLOSED_TEST_URL", url)
     monkeypatch.setenv("BETA_ANDROID_INSTALL_URL", url)
     response = client.get("/recruitment/config")
     assert response.json()["accepting"] is False
+    assert response.json()["play_test_url"] is None
     assert "install_url" not in response.json() and "private" not in response.text
     assert post(client).status_code == 503
 
 
-def test_valid_override_and_committed_minimal_record(client, enabled, monkeypatch, tmp_path):
-    url = recruitment.DEFAULT_INSTALL_URL.replace("0ed6f218-7210-4ecf-9238-c522fa669bed", "3cf4c15a-857a-4a7b-849d-bf567522180f")
-    monkeypatch.setenv("BETA_ANDROID_INSTALL_URL", url)
+def test_receipt_confirms_only_application_and_committed_minimal_record(client, enabled, monkeypatch, tmp_path):
     path = tmp_path / "stored.db"
     monkeypatch.setenv("CAL_AI_API_DATA_PATH", str(path))
     response = post(client)
     assert response.status_code == 202
-    assert response.json() == {"accepted": True, "delivery": "on_page", "install_url": url, "app_version": "0.1.2"}
+    assert response.json() == {"accepted": True, "delivery": "play_invitation"}
     assert "email" not in response.text and PAYLOAD["email"] not in response.text
     assert_private(response)
     row, = records(path)
@@ -223,6 +224,23 @@ def test_valid_override_and_committed_minimal_record(client, enabled, monkeypatc
     with sqlite3.connect(path) as conn:
         tables = {row[0] for row in conn.execute("select name from sqlite_master where type='table'")}
     assert tables == {"beta_recruitment_applications", "beta_recruitment_admission"}
+
+
+def test_previous_apk_applicant_needs_a_new_opt_in_before_play_invitation(tmp_path):
+    instant = NOW
+    repository = RecruitmentRepository(str(tmp_path / "reapply.db"), clock=lambda: instant)
+    email = "tester@example.invalid"
+    repository.save_application(email, "2026-11-18.1", 30, retention_enabled=True)
+    old, = repository.list_applications().applications
+    assert old.play_invite_eligible is False
+    instant += timedelta(days=1)
+    repository.save_application(email, POLICY_VERSION, 30, retention_enabled=True)
+    current, = repository.list_applications().applications
+    assert current.id == old.id and current.created_at == instant
+    assert current.play_invite_eligible is True
+    instant += timedelta(days=1)
+    repository.save_application(email, POLICY_VERSION, 30, retention_enabled=True)
+    assert repository.list_applications().applications == [current]
 
 
 @pytest.mark.parametrize("headers", [
@@ -303,7 +321,7 @@ def test_honeypot_is_generic_without_database_or_install_link(client, enabled, m
     monkeypatch.setattr(recruitment, "get_recruitment_repository", lambda *a: pytest.fail("bot DB access"))
     response = post(client, website="https://bot.invalid")
     assert response.status_code == 202
-    assert response.json() == {"accepted": True, "delivery": "on_page"}
+    assert response.json() == {"accepted": True}
     assert_private(response)
 
 
@@ -533,7 +551,8 @@ def test_postgres_sql_shape_lock_timeouts_privacy_and_safe_failures(monkeypatch)
     sql = "\n".join(statement for statement, _ in statements)
     assert statements[2][0].startswith("select pg_advisory_xact_lock")
     assert "enable row level security" in sql and "revoke all" in sql
-    assert "on conflict(email) do nothing" in sql and "returning attempts" in sql
+    assert "on conflict(email) do update" in sql and "returning attempts" in sql
+    assert "where beta_recruitment_applications.policy_version=%s and excluded.policy_version=%s" in sql
     assert "%s" in sql and "?" not in sql and "person@example.org" not in sql
     assert "set local statement_timeout = '3000ms'" in sql
     assert "set local lock_timeout = '2000ms'" in sql and connections[0]["connect_timeout"] == 3

@@ -13,6 +13,7 @@ export type AdminBetaApplication = {
   id: string;
   email: string;
   created_at: string;
+  play_invite_eligible?: boolean;
 };
 
 export type AdminBetaApplications = {

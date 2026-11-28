@@ -122,7 +122,8 @@ def test_paginated_beta_admin_has_global_count_deterministic_order_and_minimal_f
     assert first["applications"][0]["email"] == "second@example.invalid"
     assert first["applications"][0]["created_at"] == NOW.isoformat().replace("+00:00", "Z")
     assert set(first) == {"generated_at", "total", "limit", "offset", "applications"}
-    assert all(set(row) == {"id", "email", "created_at"} for row in first["applications"])
+    assert all(set(row) == {"id", "email", "created_at", "play_invite_eligible"} for row in first["applications"])
+    assert all(row["play_invite_eligible"] is False for row in first["applications"])
 
 
 def test_expired_applications_are_not_visible_but_read_does_not_delete_or_change_them(owner, repository):
@@ -201,7 +202,7 @@ def test_postgres_beta_read_uses_bound_page_and_expiry_parameters_without_ddl():
                 return Result({"relation": "beta_recruitment_applications"})
             if "count(*)" in sql:
                 return Result({"total": 3})
-            return Result(many=[{"id": "one", "email": "one@example.invalid", "created_at": NOW.isoformat()}])
+            return Result(many=[{"id": "one", "email": "one@example.invalid", "created_at": NOW.isoformat(), "play_invite_eligible": False}])
     @contextmanager
     def connection():
         yield Connection()
@@ -210,7 +211,7 @@ def test_postgres_beta_read_uses_bound_page_and_expiry_parameters_without_ddl():
     assert page.total == 3 and len(page.applications) == 1
     assert len(statements) == 3
     assert statements[1][1] == (NOW.isoformat(timespec="microseconds"),)
-    assert statements[2][1] == (NOW.isoformat(timespec="microseconds"), 1, 2)
+    assert statements[2][1] == ("2026-11-29.1", NOW.isoformat(timespec="microseconds"), 1, 2)
     assert "order by created_at desc,id desc limit %s offset %s" in statements[2][0]
     assert not any(any(word in sql.lower() for word in ("create ", "delete ", "update ", "insert ", "alter "))
                    for sql, _ in statements)

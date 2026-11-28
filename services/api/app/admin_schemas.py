@@ -182,6 +182,7 @@ class AdminBetaApplication(BaseModel):
     id: str
     email: str
     created_at: datetime
+    play_invite_eligible: bool
 
 
 class AdminBetaApplicationsResponse(BaseModel):

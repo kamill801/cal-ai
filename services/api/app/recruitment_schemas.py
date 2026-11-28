@@ -5,15 +5,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-POLICY_VERSION = "2026-11-18.1"
+POLICY_VERSION = "2026-11-29.1"
+LEGACY_APK_POLICY_VERSION = "2026-11-18.1"
 POLICY_RETENTION_DAYS = 30
 
 
 class RecruitmentConfigResponse(BaseModel):
     accepting: bool
-    policy_version: Literal["2026-11-18.1"] = POLICY_VERSION
+    policy_version: Literal["2026-11-29.1"] = POLICY_VERSION
     retention_days: Literal[30] = POLICY_RETENTION_DAYS
-    delivery: Literal["on_page"] = "on_page"
+    delivery: Literal["play_invitation"] = "play_invitation"
+    play_test_url: str | None = None
     min_age: int = 18
     platform: Literal["android"] = "android"
     support_email: str = "areche.ai.kr@gmail.com"
@@ -26,7 +28,7 @@ class RecruitmentApplication(BaseModel):
     platform: Literal["android"]
     adult_confirmed: Literal[True]
     privacy_consent: Literal[True]
-    policy_version: Literal["2026-11-18.1"]
+    policy_version: Literal["2026-11-29.1"]
     website: str = Field(max_length=200)
 
     @field_validator("adult_confirmed", "privacy_consent", mode="before")

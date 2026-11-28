@@ -90,7 +90,7 @@ async def recruitment_application(request: Request):
     except (ValueError, UnicodeError, RecursionError, ClientDisconnect):
         return error(422, "validation_error")
     if payload.website:
-        return JSONResponse(status_code=202, content={"accepted": True, "delivery": "on_page"})
+        return JSONResponse(status_code=202, content={"accepted": True})
     try:
         result = await run_in_threadpool(accept_application, payload, settings)
     except RecruitmentLimitError as exc:

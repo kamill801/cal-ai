@@ -43,10 +43,11 @@ export function BetaApplications({ data, offset, loading, disabled, error, onRef
       {data && !disabled ? data.applications.length ? (
         <div className="table-wrap">
           <table className="beta-table">
-            <thead><tr><th scope="col">이메일</th><th scope="col">신청 시각 (Asia/Seoul)</th></tr></thead>
+            <thead><tr><th scope="col">이메일</th><th scope="col">신청 시각 (Asia/Seoul)</th><th scope="col">Play 초대 동의</th></tr></thead>
             <tbody>{data.applications.map((item) => <tr key={item.id}>
               <td className="beta-email">{item.email}</td>
               <td><time dateTime={item.created_at}>{seoulTimestamp(item.created_at)}</time></td>
+              <td>{item.play_invite_eligible === true ? "동의" : "재신청 필요"}</td>
             </tr>)}</tbody>
           </table>
         </div>

@@ -1,15 +1,16 @@
-export function validInstallUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname === "expo.dev" && !url.username && !url.password && !url.port && !url.search && !url.hash &&
-      /^\/accounts\/arche-trustfirstnutrition\/projects\/trust-first-nutrition\/builds\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(url.pathname);
-  } catch { return false; }
+export function validPlayUrl(value) {
+  return value === "https://play.google.com/apps/testing/com.trustfirstnutrition.app";
 }
 
 export function validConfig(value) {
-  return value && typeof value.accepting === "boolean" && value.policy_version === "2026-11-18.1" &&
+  return value && typeof value.accepting === "boolean" && value.policy_version === "2026-11-29.1" &&
     value.retention_days === 30 &&
-    value.delivery === "on_page" && value.min_age === 18 && value.platform === "android";
+    value.delivery === "play_invitation" && value.min_age === 18 && value.platform === "android" &&
+    (validPlayUrl(value.play_test_url) || (!value.accepting && value.play_test_url === null));
+}
+
+export function validReceipt(value) {
+  return value?.accepted === true && value.delivery === "play_invitation" && Object.keys(value).length === 2;
 }
 
 export function submissionPayload(email, checks, policyVersion, website = "") {
@@ -34,7 +35,7 @@ export function failureMessage(code) {
 function initialize() {
   const $ = (id) => document.getElementById(id);
   const form = $("beta-form"), state = $("form-state"), retry = $("config-retry"), error = $("form-error"), submit = $("submit-beta");
-  let config, submitting = false, configLoading = false, installUrl = "";
+  let config, submitting = false, configLoading = false;
   const tabs = Array.from(document.querySelectorAll("[data-tab]"));
   function activateTab(tab, focus = false) {
     for (const item of tabs) {
@@ -70,6 +71,8 @@ function initialize() {
   async function loadConfig() {
     if (configLoading || submitting) return;
     configLoading = true; config = undefined; form.hidden = true; retry.hidden = true; error.hidden = true;
+    $("play-access").hidden = true;
+    $("play-opt-in").removeAttribute("href");
     state.hidden = false;
     state.textContent = "베타 모집 상태를 확인하고 있어요.";
     try {
@@ -78,6 +81,10 @@ function initialize() {
       config = value;
       $("retention-days").textContent = String(value.retention_days);
       $("policy-version").textContent = value.policy_version;
+      if (validPlayUrl(value.play_test_url)) {
+        $("play-opt-in").href = value.play_test_url;
+        $("play-access").hidden = false;
+      }
       if (value.accepting) { state.hidden = true; form.hidden = false; }
       else { state.textContent = "베타 모집을 준비하고 있어요. 지금은 이메일을 받거나 저장하지 않습니다. 아래 문의 이메일로 궁금한 점을 알려주세요."; retry.hidden = false; }
     } catch {
@@ -93,8 +100,7 @@ function initialize() {
     submit.textContent = "접수하고 있어요…";
     try {
       const result = await requestJson("/recruitment/applications", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
-      if (result?.accepted !== true || result.delivery !== "on_page" || !validInstallUrl(result.install_url)) throw new Error("invalid_receipt");
-      installUrl = result.install_url; $("install-link").href = installUrl;
+      if (!validReceipt(result)) throw new Error("invalid_receipt");
       form.hidden = true; form.reset(); $("beta-success").hidden = false; $("beta-success").focus();
     } catch (failure) {
       error.textContent = failureMessage(failure.code); error.hidden = false;
@@ -103,13 +109,8 @@ function initialize() {
         $("beta-privacy").checked = false;
       }
     } finally {
-      submitting = false; submit.disabled = false; submit.textContent = "신청하고 설치 링크 받기 ↗"; form.removeAttribute("aria-busy");
+      submitting = false; submit.disabled = false; submit.textContent = "베타 참여 신청하기 ↗"; form.removeAttribute("aria-busy");
     }
-  });
-  $("copy-install").addEventListener("click", async () => {
-    if (!validInstallUrl(installUrl)) return;
-    try { await navigator.clipboard.writeText(installUrl); $("copy-status").textContent = "설치 링크를 복사했어요."; }
-    catch { $("copy-status").textContent = "복사 권한을 확인해 주세요. 위 설치 버튼을 길게 눌러 링크를 복사할 수도 있어요."; }
   });
   void loadConfig();
 }

@@ -5,6 +5,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright")
 const origin = process.env.LANDING_QA_ORIGIN || "http://localhost:8024";
 if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error("QA synthetic writes are restricted to local fixtures");
 const output = process.env.LANDING_QA_OUTPUT || "/private/tmp/cal-ai-beta-landing-qa-20261118";
+const playTestUrl = "https://play.google.com/apps/testing/com.trustfirstnutrition.app";
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || "chrome" });
 const failures = [];
@@ -48,7 +49,9 @@ try {
     }
     await page.locator("#submit-beta").click();
     await page.locator("#beta-success").waitFor({ state: "visible" });
-    assert.ok((await page.locator("#install-link").getAttribute("href")).startsWith("https://expo.dev/accounts/arche-trustfirstnutrition/"));
+    assert.equal(await page.locator("#play-opt-in").getAttribute("href"), playTestUrl);
+    assert.match(await page.locator("#beta-success").textContent(), /아직 초대 메일이 발송되거나/);
+    assert.equal(await page.locator("#beta-success a[href^='https:']").count(), 0);
     assert.equal(await page.locator("#beta-email").inputValue(), "");
     assert.equal(posts, name === "desktop" ? 2 : 1);
     await page.locator("#beta-success").scrollIntoViewIfNeeded();
@@ -56,9 +59,10 @@ try {
     await page.close();
   }
   const page = await browser.newPage();
-  await page.route("**/recruitment/config", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accepting: false, policy_version: "2026-11-18.1", retention_days: 30, delivery: "on_page", min_age: 18, platform: "android" }) }));
+  await page.route("**/recruitment/config", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accepting: false, policy_version: "2026-11-29.1", retention_days: 30, delivery: "play_invitation", play_test_url: null, min_age: 18, platform: "android" }) }));
   await page.goto(origin, { waitUntil: "networkidle" });
   assert.equal(await page.locator("#beta-form").isVisible(), false);
+  assert.equal(await page.locator("#play-access").isVisible(), false);
   assert.ok((await page.locator("#form-state").textContent()).includes("저장하지 않습니다"));
   await page.close();
   const invalid = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -76,7 +80,7 @@ try {
   await invalid.locator("#form-error").waitFor({ state: "visible" });
   assert.equal(requests, 1, "double submit must be bounded");
   assert.equal(await invalid.locator("#beta-success").isVisible(), false, "unsafe receipt cannot show success");
-  assert.equal(await invalid.locator("#install-link").getAttribute("href"), null);
+  assert.equal(await invalid.locator("a[href^='https://evil.example.invalid/']").count(), 0);
   assert.equal(await invalid.locator("#beta-email").inputValue(), "synthetic-landing@example.invalid");
   await invalid.unroute("**/recruitment/applications");
   await invalid.route("**/recruitment/applications", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: { code: "recruitment_policy_changed" } }) }));

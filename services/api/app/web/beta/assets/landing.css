@@ -695,18 +695,11 @@ input[type=email]:focus {
   color: var(--muted);
   margin: 16px 0;
 }
-#install-link {
-  width: 100%;
-  margin-top: 8px;
+#play-access {
+  margin-top: 24px;
 }
-#copy-install {
-  display: block;
-  margin: 10px auto 0;
-}
-#copy-status {
-  font-size: 12px;
-  text-align: center;
-  min-height: 20px;
+#play-access p {
+  margin-bottom: 12px;
 }
 .test-guide {
   font-size: 13px;

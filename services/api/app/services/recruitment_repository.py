@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.admin_schemas import AdminBetaApplication, AdminBetaApplicationsResponse
+from app.recruitment_schemas import LEGACY_APK_POLICY_VERSION, POLICY_VERSION
 from app.services.persistence import DEFAULT_API_DATA_PATH
 
 
@@ -101,9 +102,12 @@ class RecruitmentRepository:
             if not capacity_reached:
                 conn.execute(self._sql(
                     "insert into beta_recruitment_applications(id,email,adult_confirmed,privacy_consent,policy_version,created_at,expires_at) "
-                    "values(?,?,1,1,?,?,?) on conflict(email) do nothing"),
+                    "values(?,?,1,1,?,?,?) on conflict(email) do update set "
+                    "policy_version=excluded.policy_version,created_at=excluded.created_at,expires_at=excluded.expires_at "
+                    "where beta_recruitment_applications.policy_version=? and excluded.policy_version=?"),
                     (str(uuid4()), email, policy_version, now.isoformat(timespec="microseconds"),
-                     (now + timedelta(days=retention_days)).isoformat(timespec="microseconds")))
+                     (now + timedelta(days=retention_days)).isoformat(timespec="microseconds"),
+                     LEGACY_APK_POLICY_VERSION, POLICY_VERSION))
         # Report capacity after commit so rejected requests still consume the shared quota.
         if capacity_reached:
             raise RecruitmentLimitError("recruitment_capacity_reached")
@@ -136,9 +140,10 @@ class RecruitmentRepository:
                     "select count(*) as total from beta_recruitment_applications where expires_at>?"
                 ), (cutoff,)).fetchone()["total"]
                 rows = conn.execute(self._sql(
-                    "select id,email,created_at from beta_recruitment_applications where expires_at>? "
+                    "select id,email,created_at,(policy_version=?) as play_invite_eligible "
+                    "from beta_recruitment_applications where expires_at>? "
                     "order by created_at desc,id desc limit ? offset ?"
-                ), (cutoff, limit, offset)).fetchall()
+                ), (POLICY_VERSION, cutoff, limit, offset)).fetchall()
         return AdminBetaApplicationsResponse(
             generated_at=now, total=total, limit=limit, offset=offset,
             applications=[AdminBetaApplication(**dict(row)) for row in rows],
