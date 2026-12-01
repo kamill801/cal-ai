@@ -1,7 +1,8 @@
 import type { CoachDashboard, WorkoutDay, WorkoutEffort, WorkoutExercise, WorkoutHistory, WorkoutPlan, WorkoutSessionInput } from "@cal-ai/shared";
 import { Check, ChevronDown, ChevronUp, Minus, Plus, Timer, X } from "lucide-react-native";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Keyboard, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { FlowStatusCard } from "../components/FlowStatusCard";
 import { TrustBuddy } from "../components/TrustBuddy";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
@@ -260,53 +261,63 @@ export function TrainingScreen({ dashboard, plan, history, status, error, visibl
         </View>
       ) : null}
 
-      <Modal transparent visible={visible && finishing} animationType="fade" onRequestClose={() => !saving && setFinishing(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.finishSheet} accessibilityViewIsModal>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
-              <View style={styles.sheetHeader}>
-                <View style={styles.headerCopy}>
-                  <Text style={styles.eyebrow}>운동 마무리</Text>
-                  <Text accessibilityRole="header" style={styles.sectionTitle}>오늘 운동은 어땠나요?</Text>
-                </View>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="운동으로 돌아가기" disabled={saving} onPress={() => setFinishing(false)} style={styles.iconButton}>
-                  <X size={20} color={colors.ink} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.caption}>{performance.length}개 종목 · {completedSets}세트 완료</Text>
-              <View style={styles.finishDuration}>
-                <Text style={styles.strong}>운동 시간</Text>
-                <View style={styles.minutesInput}>
-                  <View style={styles.minutesValue}>
-                    <SetInput label="운동 시간(분)" value={duration} onChange={(value) => { setDurationEdited(true); setDuration(value); }} disabled={saving} />
-                  </View>
-                  <Text style={styles.caption}>분</Text>
-                </View>
-              </View>
-              {!validDuration ? <Text style={styles.validation}>1~240분 사이의 시간을 입력해 주세요.</Text> : null}
-              <Text style={styles.caption}>체감 강도 (선택)</Text>
-              <EffortChoices selected={intensity} disabled={saving} onSelect={(score) => setIntensity((value) => value === score ? undefined : score)} />
-              {error ? <FlowStatusCard error={error} /> : null}
-              <PrimaryButton label={saving ? "저장 중…" : "운동 기록 저장"} disabled={saving || !validDuration} onPress={() => void saveWorkout()} />
-            </ScrollView>
+      <WorkoutSheet visible={visible && finishing} onRequestClose={() => !saving && setFinishing(false)}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+          <View style={styles.sheetHeader}>
+            <View style={styles.headerCopy}>
+              <Text style={styles.eyebrow}>운동 마무리</Text>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>오늘 운동은 어땠나요?</Text>
+            </View>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="운동으로 돌아가기" disabled={saving} onPress={() => setFinishing(false)} style={styles.iconButton}>
+              <X size={20} color={colors.ink} />
+            </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
-      <Modal transparent visible={visible && discarding} animationType="fade" onRequestClose={() => setDiscarding(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.finishSheet} accessibilityViewIsModal>
-            <View style={styles.sheetContent}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>운동을 취소할까요?</Text>
-              <Text style={styles.body}>오늘 아직 저장하지 않은 세트만 사라져요.</Text>
-              <PrimaryButton label="계속 운동하기" onPress={() => setDiscarding(false)} />
-              <TouchableOpacity style={styles.textButton} onPress={clearDraft} accessibilityRole="button">
-                <Text style={styles.caption}>저장하지 않고 나가기</Text>
-              </TouchableOpacity>
+          <Text style={styles.caption}>{performance.length}개 종목 · {completedSets}세트 완료</Text>
+          <View style={styles.finishDuration}>
+            <Text style={styles.strong}>운동 시간</Text>
+            <View style={styles.minutesInput}>
+              <View style={styles.minutesValue}>
+                <SetInput label="운동 시간(분)" value={duration} onChange={(value) => { setDurationEdited(true); setDuration(value); }} disabled={saving} />
+              </View>
+              <Text style={styles.caption}>분</Text>
             </View>
           </View>
+          {!validDuration ? <Text style={styles.validation}>1~240분 사이의 시간을 입력해 주세요.</Text> : null}
+          <Text style={styles.caption}>체감 강도 (선택)</Text>
+          <EffortChoices selected={intensity} disabled={saving} onSelect={(score) => setIntensity((value) => value === score ? undefined : score)} />
+          {error ? <FlowStatusCard error={error} /> : null}
+          <PrimaryButton label={saving ? "저장 중…" : "운동 기록 저장"} disabled={saving || !validDuration} onPress={() => void saveWorkout()} />
+        </ScrollView>
+      </WorkoutSheet>
+      <WorkoutSheet visible={visible && discarding} onRequestClose={() => setDiscarding(false)}>
+        <View style={styles.sheetContent}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>운동을 취소할까요?</Text>
+          <Text style={styles.body}>오늘 아직 저장하지 않은 세트만 사라져요.</Text>
+          <PrimaryButton label="계속 운동하기" onPress={() => setDiscarding(false)} />
+          <TouchableOpacity style={styles.textButton} onPress={clearDraft} accessibilityRole="button">
+            <Text style={styles.caption}>저장하지 않고 나가기</Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+      </WorkoutSheet>
     </View>
+  );
+}
+
+function WorkoutSheet({ visible, onRequestClose, children }: {
+  readonly visible: boolean;
+  readonly onRequestClose: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Modal transparent visible={visible} animationType="fade" onRequestClose={onRequestClose}>
+      <SafeAreaProvider>
+        <KeyboardAvoidingView style={styles.modalOverlay} enabled={Platform.OS === "android"} behavior="padding">
+          <SafeAreaView style={styles.sheetPosition}>
+            <View style={styles.finishSheet} accessibilityViewIsModal>{children}</View>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      </SafeAreaProvider>
+    </Modal>
   );
 }
 
@@ -489,7 +500,8 @@ const styles = StyleSheet.create({
   primaryCompact: { borderRadius: 6, minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   primaryCompactText: { ...typography.caption },
   disabled: { opacity: 0.48 },
-  modalOverlay: { flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(22, 33, 26, 0.45)" },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(22, 33, 26, 0.45)" },
+  sheetPosition: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
   finishSheet: { backgroundColor: colors.surface, width: "100%", maxWidth: 520, maxHeight: "88%", borderTopLeftRadius: radii.control, borderTopRightRadius: radii.control },
   sheetContent: { padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.sm },
   sheetHeader: { flexDirection: "row", alignItems: "center", gap: spacing.xs },

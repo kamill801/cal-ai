@@ -271,6 +271,7 @@ function appHarness(initialStatus, deletionIntent = false) {
   const overrides = {
     react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value }, Platform: { OS: "web" }, Alert: {}, useWindowDimensions: () => ({ width: 390, height: 844 }) },
     "expo-status-bar": { StatusBar: "StatusBar" },
+    "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView" },
     "./src/api": { ...apiExports, createCalAiApiClient: () => api },
     "./src/analytics": { createAnalyticsEventClient: () => analytics, createForegroundHeartbeat: () => ({ start() { calls.heartbeat += 1; }, stop() {} }) },
     "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {}, "./src/media/mealImagePicker": {},

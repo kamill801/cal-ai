@@ -1,6 +1,6 @@
 import type { ProgressSummary } from "@cal-ai/shared";
 import { List, Plus } from "lucide-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { getWeightTrend, parseWeightInput, weightAxis, weightDateLabel, type WeightRange } from "../flow/progressWeight";
 import { freshGreen } from "../theme";
@@ -15,14 +15,16 @@ const CHART_HEIGHT = 213;
 const Y_TOP = 21;
 const Y_BOTTOM = 169;
 
-export function ProgressWeightTrend({ progress, loading, onLogWeight }: {
+export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightInputFocus }: {
   readonly progress?: ProgressSummary;
   readonly loading: boolean;
   readonly onLogWeight: (weightKg: number) => void;
+  readonly onWeightInputFocus: (section: View | null) => void;
 }) {
   const [range, setRange] = useState<WeightRange>("twoWeeks");
   const [panel, setPanel] = useState<"record" | "history">();
   const [weight, setWeight] = useState("");
+  const weightRow = useRef<View>(null);
   const { records, points, latest, change, startDay, endDay } = getWeightTrend(progress?.weightHistory, range, new Date());
   const historyAvailable = progress?.weightHistory !== undefined;
   const latestWeight = latest?.weightKg ?? (!historyAvailable ? progress?.latestWeightKg : undefined);
@@ -104,10 +106,12 @@ export function ProgressWeightTrend({ progress, loading, onLogWeight }: {
 
       {panel === "record" ? (
         <View style={styles.panel}>
-          <View style={styles.inputRow}>
+          <View ref={weightRow} collapsable={false} style={styles.inputRow}>
             <TextInput
               value={weight}
               onChangeText={setWeight}
+              onFocus={() => onWeightInputFocus(weightRow.current)}
+              onBlur={() => onWeightInputFocus(null)}
               onSubmitEditing={saveWeight}
               keyboardType="decimal-pad"
               placeholder="예: 72.0"

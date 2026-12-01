@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronUp, Eye, EyeOff } from "lucide-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAndroidKeyboardReveal } from "../components/useAndroidKeyboardReveal";
 import { getApiBaseUrl } from "../api/config";
 import { TrustBuddy } from "../components/TrustBuddy";
 import { colors, radii, shadows, spacing, typography } from "../theme";
@@ -19,6 +21,11 @@ export function LoginScreen({ configured, loading, error, onKakaoLogin, onEmailL
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [linkError, setLinkError] = useState<string>();
+  const emailField = useRef<View>(null);
+  const passwordFields = useRef<View>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const { top } = useSafeAreaInsets();
+  const { scrollProps, focusSection } = useAndroidKeyboardReveal();
   const disabled = !configured || loading;
 
   async function openNotice(path: string): Promise<void> {
@@ -33,8 +40,8 @@ export function LoginScreen({ configured, loading, error, onKakaoLogin, onEmailL
   }
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "web" ? undefined : "padding"} keyboardVerticalOffset={top}>
+    <ScrollView {...scrollProps} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.content}>
       <View style={styles.brand}>
         <TrustBuddy size={96} pose="welcome" />
@@ -52,18 +59,22 @@ export function LoginScreen({ configured, loading, error, onKakaoLogin, onEmailL
         </TouchableOpacity>
         {emailOpen ? (
           <View style={styles.emailFields}>
-            <Text style={styles.label}>이메일</Text>
-            <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" placeholder="이메일 주소" accessibilityLabel="이메일" editable={!disabled} />
-            <Text style={styles.label}>비밀번호</Text>
-            <View style={styles.passwordRow}>
-              <TextInput style={[styles.input, styles.passwordInput]} value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" autoCorrect={false} autoComplete="current-password" textContentType="password" placeholder="비밀번호" accessibilityLabel="비밀번호" editable={!disabled} onSubmitEditing={() => void submitEmail()} returnKeyType="go" />
-              <TouchableOpacity style={styles.visibilityButton} onPress={() => setShowPassword(!showPassword)} accessibilityRole="button" accessibilityLabel={showPassword ? "비밀번호 숨기기" : "비밀번호 표시"}>
-                {showPassword ? <EyeOff size={20} color={colors.body} /> : <Eye size={20} color={colors.body} />}
+            <View ref={emailField} collapsable={false} style={styles.emailFields}>
+              <Text style={styles.label}>이메일</Text>
+              <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" placeholder="이메일 주소" accessibilityLabel="이메일" editable={!disabled} onFocus={() => focusSection(emailField.current)} onBlur={() => focusSection(null)} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => passwordInput.current?.focus()} />
+            </View>
+            <View ref={passwordFields} collapsable={false} style={styles.emailFields}>
+              <Text style={styles.label}>비밀번호</Text>
+              <View style={styles.passwordRow}>
+                <TextInput ref={passwordInput} style={[styles.input, styles.passwordInput]} value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" autoCorrect={false} autoComplete="current-password" textContentType="password" placeholder="비밀번호" accessibilityLabel="비밀번호" editable={!disabled} onFocus={() => focusSection(passwordFields.current)} onBlur={() => focusSection(null)} onSubmitEditing={() => void submitEmail()} returnKeyType="go" />
+                <TouchableOpacity style={styles.visibilityButton} onPress={() => setShowPassword(!showPassword)} accessibilityRole="button" accessibilityLabel={showPassword ? "비밀번호 숨기기" : "비밀번호 표시"}>
+                  {showPassword ? <EyeOff size={20} color={colors.body} /> : <Eye size={20} color={colors.body} />}
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity style={[styles.emailButton, (disabled || !email.trim() || !password) && styles.disabled]} onPress={() => void submitEmail()} disabled={disabled || !email.trim() || !password} accessibilityRole="button">
+                <Text style={styles.emailButtonText}>로그인</Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity style={[styles.emailButton, (disabled || !email.trim() || !password) && styles.disabled]} onPress={() => void submitEmail()} disabled={disabled || !email.trim() || !password} accessibilityRole="button">
-              <Text style={styles.emailButtonText}>로그인</Text>
-            </TouchableOpacity>
           </View>
         ) : null}
         {error || linkError ? <Text style={styles.error} accessibilityRole="alert">{error || linkError}</Text> : null}

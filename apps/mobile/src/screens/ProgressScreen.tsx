@@ -1,10 +1,12 @@
 import type { BodyCheckIn, ProgressSummary } from "@cal-ai/shared";
 import { Camera, Check, ChevronDown, ChevronRight, Flag, Moon, type LucideIcon } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FlowStatusCard } from "../components/FlowStatusCard";
 import { ProgressWeightTrend, progressColors } from "../components/ProgressWeightTrend";
 import { TrustBuddy } from "../components/TrustBuddy";
+import { useAndroidKeyboardReveal } from "../components/useAndroidKeyboardReveal";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
 import { colors, freshGreen, radii, shadows, spacing, typography } from "../theme";
 
@@ -22,13 +24,15 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
   const [soreness, setSoreness] = useState(2);
   const [bodyAnalysisConsent, setBodyAnalysisConsent] = useState(false);
   const [selectedBodyView, setSelectedBodyView] = useState<BodyPhotoView>("front");
+  const { top } = useSafeAreaInsets();
+  const { scrollProps, focusSection } = useAndroidKeyboardReveal();
   const selectedBodyViewOption = BODY_PHOTO_VIEWS.find(({ value }) => value === selectedBodyView) ?? BODY_PHOTO_VIEWS[0];
   const targetAdjustment = progress?.targetAdjustment;
   const loading = status === "loading";
   const photoActionsDisabled = loading || !bodyAnalysisConsent;
 
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+  const content = (
+    <ScrollView {...scrollProps} style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>내 기록</Text>
@@ -40,7 +44,7 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
       </View>
       {error ? <FlowStatusCard error={error} /> : null}
 
-      <ProgressWeightTrend progress={progress} loading={loading} onLogWeight={onLogWeight} />
+      <ProgressWeightTrend progress={progress} loading={loading} onLogWeight={onLogWeight} onWeightInputFocus={focusSection} />
 
       <View style={styles.disclosures}>
         <ProgressDisclosure icon={Moon} title="회복 상태" detail="체크인">
@@ -159,6 +163,12 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
         </ProgressDisclosure>
       </View>
     </ScrollView>
+  );
+
+  return (
+    <KeyboardAvoidingView style={styles.screen} enabled={Platform.OS === "android"} behavior="padding" keyboardVerticalOffset={top}>
+      {content}
+    </KeyboardAvoidingView>
   );
 }
 

@@ -121,15 +121,17 @@ function loginHarness(input = {}) {
   const calls = [];
   let cursor = 0;
   const { LoginScreen } = loadComponent("screens/LoginScreen.tsx", {
-    react: { useState(initial) {
+    react: { useRef: (initial) => ({ current: initial }), useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = initial;
       return [state[index], (value) => { state[index] = value; }];
     } },
     "react-native": { ...Object.fromEntries(["ActivityIndicator", "KeyboardAvoidingView", "ScrollView", "Text", "TextInput", "TouchableOpacity", "View"].map((name) => [name, name])),
       Platform: { OS: "ios" }, StyleSheet: { create: (styles) => styles } },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0 }) },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronUp: "ChevronUp", Eye: "Eye", EyeOff: "EyeOff" },
     "../components/TrustBuddy": { TrustBuddy: "TrustBuddy" },
+    "../components/useAndroidKeyboardReveal": { useAndroidKeyboardReveal: () => ({ scrollProps: {}, focusSection() {} }) },
     "../api/config": { getApiBaseUrl: () => "https://fixture.invalid" },
     "../theme": { colors: {}, radii: {}, shadows: {}, spacing: {}, typography: {} }
   });
