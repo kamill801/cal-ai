@@ -1,8 +1,8 @@
 import type { CoachDashboard, WorkoutDay, WorkoutEffort, WorkoutExercise, WorkoutHistory, WorkoutPlan, WorkoutSessionInput } from "@cal-ai/shared";
 import { Check, ChevronDown, ChevronUp, Minus, Plus, Timer, X } from "lucide-react-native";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Keyboard, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { FlowStatusCard } from "../components/FlowStatusCard";
 import { TrustBuddy } from "../components/TrustBuddy";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
@@ -311,13 +311,33 @@ function WorkoutSheet({ visible, onRequestClose, children }: {
   return (
     <Modal transparent visible={visible} animationType="fade" onRequestClose={onRequestClose}>
       <SafeAreaProvider>
-        <KeyboardAvoidingView style={styles.modalOverlay} enabled={Platform.OS === "android"} behavior="padding">
-          <SafeAreaView style={styles.sheetPosition}>
-            <View style={styles.finishSheet} accessibilityViewIsModal>{children}</View>
-          </SafeAreaView>
-        </KeyboardAvoidingView>
+        <WorkoutSheetContent>{children}</WorkoutSheetContent>
       </SafeAreaProvider>
     </Modal>
+  );
+}
+
+function WorkoutSheetContent({ children }: { readonly children: ReactNode }) {
+  const frame = useSafeAreaFrame();
+  const insets = useSafeAreaInsets();
+  const [keyboardTop, setKeyboardTop] = useState<number | undefined>();
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => setKeyboardTop(endCoordinates.screenY));
+    // A hidden Android keyboard still reports a screenY that excludes the system bars.
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardTop(undefined));
+    setKeyboardTop(Keyboard.metrics()?.screenY);
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  const paddingBottom = keyboardTop == null ? 0 : Math.max(0, frame.y + frame.height - insets.bottom - keyboardTop);
+  return (
+    <SafeAreaView style={styles.modalOverlay}>
+      <View style={[styles.sheetPosition, { paddingBottom }]}>
+        <View style={styles.finishSheet} accessibilityViewIsModal>{children}</View>
+      </View>
+    </SafeAreaView>
   );
 }
 
