@@ -249,7 +249,8 @@ test("consent UI starts unchecked, permits health without analytics, exposes man
 
 function appHarness(initialStatus, deletionIntent = false) {
   const h = hooksHarness();
-  const calls = { health: 0, events: 0, heartbeat: 0, clears: 0, puts: [], deletion: 0, profileDeletion: [], profileClears: 0, signOut: 0 };
+  const calls = { health: 0, events: 0, heartbeat: 0, clears: 0, puts: [], deletion: 0, profileDeletion: [], profileClears: 0, signOut: 0, photoPicker: [] };
+  let pickPhoto = async () => ({ status: "cancelled" });
   let readStatus = async () => initialStatus;
   let writeStatus = async (input) => ({ ...input, consentedAt: "now" });
   let clearSession = async () => {};
@@ -274,12 +275,16 @@ function appHarness(initialStatus, deletionIntent = false) {
     "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView" },
     "./src/api": { ...apiExports, createCalAiApiClient: () => api },
     "./src/analytics": { createAnalyticsEventClient: () => analytics, createForegroundHeartbeat: () => ({ start() { calls.heartbeat += 1; }, stop() {} }) },
-    "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {}, "./src/media/mealImagePicker": {},
+    "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {},
+    "./src/media/mealImagePicker": {
+      captureMealImageWithCamera: async () => { calls.photoPicker.push("camera"); return pickPhoto(); },
+      pickMealImageFromLibrary: async () => { calls.photoPicker.push("library"); return pickPhoto(); }
+    },
     "./src/flow/scanToSaveFlow": { createInitialScanToSaveState: () => ({ screen: "today" }), scanToSaveReducer: (state) => state },
     "./src/session/profileSession": { loadProfileId: async () => storedProfileId, clearProfileId: async () => { calls.profileClears += 1; await clearProfile(); }, saveProfileId: async () => {} },
     "./src/session/accountDeletionIntent": { readWebAccountDeletionIntent: () => deletionIntent, dismissWebAccountDeletionIntent() {} }
   };
-  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "WeeklyCoachScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
+  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "MealPhotoConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "WeeklyCoachScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
   overrides["./src/components/AppBottomNav"] = { AppBottomNav: "AppBottomNav" };
   const { OwnerApp } = moduleFrom(resolve(mobile, "App.tsx"), overrides, "\nexport { OwnerApp };\n");
   const props = { auth: { ready: true, enabled: true, session: { access_token: "a", user: { id: "a" } }, signOut: async () => { calls.signOut += 1; return true; } }, scope: "user:a" };
@@ -298,11 +303,65 @@ function appHarness(initialStatus, deletionIntent = false) {
     cleanup: (callback) => { clearSession = callback; },
     profileCleanup: (callback) => { clearProfile = callback; },
     profile: (profileId) => { storedProfileId = profileId; },
+    photoPicker: (callback) => { pickPhoto = callback; },
     accountResult: (result) => { accountResult = result; },
     read: (callback) => { readStatus = callback; }, write: (callback) => { writeStatus = callback; } };
 }
 
 const clientStatus = (health = false, analytics = false) => ({ policyVersion: "future-policy", healthDataConsent: health, analyticsConsent: analytics, consentedAt: health ? "now" : null });
+
+test("photo sharing is unchecked, cannot continue without acceptance, and remains cancellable", () => {
+  const h = hooksHarness();
+  const { MealPhotoConsentScreen } = moduleFrom(resolve(mobile, "src/screens/MealPhotoConsentScreen.tsx"), {
+    react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value } },
+    "./PrivacyConsentScreen": { ConsentCheckbox: "ConsentCheckbox" }
+  });
+  let accepts = 0;
+  const props = { busy: false, onAccept: () => { accepts += 1; }, onCancel() {} };
+  let tree = h.render(MealPhotoConsentScreen, props);
+  assert.equal(nodes(tree).find((node) => node.type === "ConsentCheckbox").props.checked, false);
+  const accept = () => nodes(tree).find((node) => node.props.accessibilityRole === "button" && node.props.onPress !== props.onCancel);
+  assert.equal(accept().props.disabled, true);
+  accept().props.onPress();
+  assert.equal(accepts, 0);
+  nodes(tree).find((node) => node.type === "ConsentCheckbox").props.onChange();
+  tree = h.render(MealPhotoConsentScreen, props);
+  accept().props.onPress();
+  assert.equal(accepts, 1);
+  tree = h.render(MealPhotoConsentScreen, { ...props, busy: true });
+  assert.equal(accept().props.disabled, true);
+});
+
+for (const [action, source] of [["onCaptureMeal", "camera"], ["onPickMeal", "library"]]) {
+  test(`ordinary ${source} entry requires per-photo acceptance and cancellation has no picker side effects`, async () => {
+    const h = appHarness(clientStatus(true));
+    h.profile("photo-owner");
+    await h.flush();
+    h.component("TodayDashboardScreen").props[action]();
+    await h.flush();
+    assert.ok(h.component("MealPhotoConsentScreen"));
+    assert.equal(h.calls.photoPicker.length, 0);
+    h.component("MealPhotoConsentScreen").props.onCancel();
+    await h.flush();
+    assert.equal(h.calls.photoPicker.length, 0);
+    h.component("TodayDashboardScreen").props[action]();
+    await h.flush();
+    let finish;
+    h.photoPicker(() => new Promise((resolve) => { finish = resolve; }));
+    const consent = h.component("MealPhotoConsentScreen");
+    consent.props.onAccept();
+    consent.props.onAccept();
+    await h.flush();
+    assert.deepEqual(h.calls.photoPicker, [source]);
+    assert.equal(h.component("MealPhotoConsentScreen").props.busy, true);
+    finish({ status: "cancelled" });
+    await h.flush();
+    h.component("TodayDashboardScreen").props[action]();
+    await h.flush();
+    assert.ok(h.component("MealPhotoConsentScreen"));
+    assert.equal(h.calls.photoPicker.length, 1);
+  });
+}
 
 test("existing-user startup waits for GET and affirmative PUT; analytics stays off; management remains reachable", async () => {
   const h = appHarness(clientStatus());

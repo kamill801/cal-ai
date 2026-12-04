@@ -132,8 +132,8 @@ def test_get_pages_never_authenticate_or_operate_on_accounts(path, _title, monke
 def test_policy_effective_date_and_version_are_public_and_configurable(path, _title, monkeypatch):
     client = TestClient(app)
     default = client.get(path).text
-    assert '<time datetime="2026-11-16">2026-11-16</time>' in default
-    assert "정책 문서 버전: 2026-11-16.1" in default
+    assert '<time datetime="2026-12-04">2026-12-04</time>' in default
+    assert "정책 문서 버전: 2026-12-04.1" in default
     monkeypatch.setenv("PUBLIC_POLICY_EFFECTIVE_DATE", "2026-12-01")
     monkeypatch.setenv("PUBLIC_POLICY_VERSION", "2026-12-01.2")
     configured = client.get(path).text
@@ -157,8 +157,8 @@ def test_policy_effective_date_and_version_are_public_and_configurable(path, _ti
 def test_invalid_public_metadata_falls_back_without_leaking_values(setting, value, monkeypatch):
     monkeypatch.setenv(setting, value)
     html = TestClient(app).get("/privacy").text
-    assert '<time datetime="2026-11-16">2026-11-16</time>' in html
-    assert "정책 문서 버전: 2026-11-16.1" in html
+    assert '<time datetime="2026-12-04">2026-12-04</time>' in html
+    assert "정책 문서 버전: 2026-12-04.1" in html
     if value:
         assert value not in html
 
@@ -304,7 +304,7 @@ def test_ai_notice_separates_response_storage_from_provider_retention_and_report
     for fact in (
         "응답 저장 옵션과 별개로 부정사용 모니터링·안전 검토에 따른 보관",
         "이미 전송된 제공자 측 자료의 삭제를 뜻하지 않습니다",
-        "학습 활용 여부·보관 예외는 실제 제공자 계약과 계정 설정을 확인해야 합니다",
+        "현재 음식 사진의 분석 요청과 결과는 모델 개선·학습에도 공유됩니다",
         "AI 결과가 부적절하거나 잘못되었다고 생각하면",
         "문의 접수만으로 모델 학습 제외나 제공자 자료 삭제가 자동 적용되지는 않습니다",
     ):
@@ -356,3 +356,16 @@ def test_vercel_routes_public_notices_before_spa_fallback():
     filesystem = next(index for index, value in enumerate(routes) if value.get("handle") == "filesystem")
     assert public_route < filesystem
     assert routes[public_route]["dest"] == "api/index.py"
+
+
+def test_privacy_discloses_food_photo_model_improvement_and_separate_choice():
+    html = TestClient(app).get("/privacy").text
+    for text in (
+        "매번 별도의 체크박스로 동의를 받습니다",
+        "AI 모델 개선·학습에도 공유됩니다",
+        "동의하지 않으면 사진 선택·전송을 시작하지 않으며",
+        "선택형 서비스 이용 분석 동의는 서로 다릅니다",
+        "앱 0.1.6(9)부터 적용됩니다",
+    ):
+        assert text in html
+    assert "학습 활용 여부·보관 예외는 실제 제공자 계약과 계정 설정을 확인해야 합니다" not in html

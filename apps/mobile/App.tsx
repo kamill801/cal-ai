@@ -16,6 +16,7 @@ import { AnalyzeEvidenceScreen } from "./src/screens/AnalyzeEvidenceScreen";
 import { ClarificationScreen } from "./src/screens/ClarificationScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { PrivacyConsentScreen } from "./src/screens/PrivacyConsentScreen";
+import { MealPhotoConsentScreen } from "./src/screens/MealPhotoConsentScreen";
 import { PlanScreen } from "./src/screens/PlanScreen";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ReviewResultScreen } from "./src/screens/ReviewResultScreen";
@@ -78,6 +79,9 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [privacyError, setPrivacyError] = useState<string>();
   const [privacyAttempt, setPrivacyAttempt] = useState(0);
   const [analyticsSuspended, setAnalyticsSuspended] = useState(false);
+  const [mealPhotoSource, setMealPhotoSource] = useState<"camera" | "library">();
+  const [mealPhotoPickerBusy, setMealPhotoPickerBusy] = useState(false);
+  const mealPhotoPickerInFlight = useRef(false);
   const [privacySaveIntent, setPrivacySaveIntent] = useState<{ health: boolean; analytics: boolean }>();
   const privacyAccess = useRef({ active: true, health: false, analytics: false });
   const privacyRequest = useRef(0);
@@ -743,18 +747,28 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   }
 
   async function startScanFromCamera(): Promise<void> {
-    try {
-      handleMealImageResult(await captureMealImageWithCamera());
-    } catch (error) {
-      showImagePickerError(error);
-    }
+    setMealPhotoSource("camera");
   }
 
   async function startScanFromLibrary(): Promise<void> {
+    setMealPhotoSource("library");
+  }
+
+  async function acceptMealPhotoSharing(): Promise<void> {
+    if (!mealPhotoSource || mealPhotoPickerInFlight.current || !privacyAccess.current.active || !privacyAccess.current.health) return;
+    mealPhotoPickerInFlight.current = true;
+    setMealPhotoPickerBusy(true);
     try {
-      handleMealImageResult(await pickMealImageFromLibrary());
+      const result = await (mealPhotoSource === "camera" ? captureMealImageWithCamera() : pickMealImageFromLibrary());
+      if (privacyAccess.current.active && privacyAccess.current.health) handleMealImageResult(result);
     } catch (error) {
-      showImagePickerError(error);
+      if (privacyAccess.current.active) showImagePickerError(error);
+    } finally {
+      mealPhotoPickerInFlight.current = false;
+      if (privacyAccess.current.active) {
+        setMealPhotoSource(undefined);
+        setMealPhotoPickerBusy(false);
+      }
     }
   }
 
@@ -1066,6 +1080,17 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
             ) : null}
           </View>
         </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (mealPhotoSource) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <MealPhotoConsentScreen busy={mealPhotoPickerBusy}
+          onAccept={() => void acceptMealPhotoSharing()}
+          onCancel={() => { if (!mealPhotoPickerInFlight.current) setMealPhotoSource(undefined); }} />
       </SafeAreaView>
     );
   }

@@ -48,7 +48,7 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>사진과 기록</Text>
-        <ChecklistItem title="음식 사진" body="선택한 사진은 비공개 저장소에 보관하고, 음식과 영양 범위를 분석하기 위해 OpenAI에 전송해요." />
+        <ChecklistItem title="음식 사진" body="사진을 보내기 전에 매번 동의를 받아요. 선택한 음식 사진은 비공개 저장소에 보관하며, 사진과 식사 구분 및 분석 결과가 OpenAI의 영양 분석과 모델 개선·학습에 공유돼요. 공유를 원하지 않으면 사진 선택을 취소할 수 있어요." />
         <ChecklistItem title="분석 결과" body="칼로리와 영양값은 사진을 바탕으로 한 추정치예요. 저장 전에 음식 이름과 영양값을 직접 확인하고 수정할 수 있어요." />
         <ChecklistItem title="건강 기록" body="동의 후 목표, 식사, 운동, 체중과 회복 기록을 서버에 저장하고 목표 계산과 코칭에 사용해요. 서비스 이용 분석은 별도로 선택하며 계정과 연결될 수 있어요." />
         <ChecklistItem title="신체 사진" body="신체 체크인 사진은 별도로 동의한 뒤 선택해서 전송해요. 신원, 질환, 외모 점수를 추정하지 않으며, 현재 제공되는 관찰이 실제 AI 분석인지 모의 결과인지 확인할 수 있어요." />
