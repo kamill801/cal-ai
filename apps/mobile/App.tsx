@@ -9,7 +9,7 @@ import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession
 import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
-import { createInitialScanToSaveState, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
+import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
 import { captureMealImageWithCamera, pickMealImageFromLibrary, type MealImagePickerResult } from "./src/media/mealImagePicker";
 import { AnalyzeEvidenceScreen } from "./src/screens/AnalyzeEvidenceScreen";
@@ -481,6 +481,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
             });
             if (isCurrent) {
               trackEvent("meal_saved", "review");
+              setCoachDashboard((current) => mergeSavedMealDashboard(current, impact));
               dispatch({ type: "MEAL_SAVED", impact });
             }
             return;
@@ -1203,6 +1204,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           error={state.error}
           onEdit={() => dispatch({ type: "EDIT_RESULT" })}
           onApplyManualAdjustment={(override) => dispatch({ type: "APPLY_MANUAL_ADJUSTMENT", override })}
+          onReturnHome={() => {
+            dispatch({ type: "RETURN_DASHBOARD" });
+            if (profileId) void refreshCoachData(profileId);
+          }}
           onSave={() => dispatch({ type: "SAVE_MEAL" })}
           onRetry={() => dispatch({ type: "RETRY_LAST" })}
         />

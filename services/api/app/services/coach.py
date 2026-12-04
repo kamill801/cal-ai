@@ -397,7 +397,7 @@ def progress(
     meal_repository: PersistenceRepository,
 ) -> ProgressResponse:
     profile = require_profile(profile_id, repository)
-    weights = repository.list_weight_logs(profile_id)
+    weights = _daily_weight_logs(repository.list_weight_logs(profile_id))
     wellness = repository.list_wellness(profile_id)
     meal_count = len([record for record in meal_repository.list_meal_logs() if record.request.profile_id == profile_id])
     change = round(weights[-1].weight_kg - weights[0].weight_kg, 1) if len(weights) > 1 else None
@@ -414,9 +414,14 @@ def progress(
 
 
 def _recent_daily_weights(weights: list[WeightLogResponse]) -> list[ProgressWeightPoint]:
+    return [ProgressWeightPoint(logged_on=log.logged_on, weight_kg=log.weight_kg)
+            for log in _daily_weight_logs(weights)[-MAX_PROGRESS_WEIGHT_DAYS:]]
+
+
+def _daily_weight_logs(weights: list[WeightLogResponse]) -> list[WeightLogResponse]:
     # A UTC+ time zone can already be on tomorrow's calendar date.
     latest_date = datetime.now(UTC).date() + timedelta(days=1)
-    by_day: dict[date, float] = {}
+    by_day: dict[date, WeightLogResponse] = {}
     for log in weights:
         try:
             logged_on = date.fromisoformat(log.logged_on)
@@ -424,12 +429,8 @@ def _recent_daily_weights(weights: list[WeightLogResponse]) -> list[ProgressWeig
             continue
         if logged_on <= latest_date:
             # The repository returns logs in storage order; same-day updates replace the chart point.
-            by_day[logged_on] = log.weight_kg
-
-    return [
-        ProgressWeightPoint(logged_on=day, weight_kg=by_day[day])
-        for day in sorted(by_day)[-MAX_PROGRESS_WEIGHT_DAYS:]
-    ]
+            by_day[logged_on] = log
+    return [by_day[day] for day in sorted(by_day)]
 
 
 def weekly_coach(
@@ -669,6 +670,8 @@ def _target_adjustment(profile: CoachProfile, weights: list[WeightLogResponse], 
 
 
 def _recovery_message(wellness: WellnessCheckInResponse | None) -> str:
+    if wellness is None:
+        return "아직 회복 기록이 없어요. 오늘 컨디션을 확인하고 운동 강도를 정해 주세요."
     if wellness and (wellness.soreness >= 4 or wellness.sleep_quality <= 2):
         return "회복 신호가 낮아요. 오늘은 강도를 낮추거나 휴식을 우선해요."
     return "현재 기록상 계획된 운동을 진행해도 괜찮은 흐름이에요."

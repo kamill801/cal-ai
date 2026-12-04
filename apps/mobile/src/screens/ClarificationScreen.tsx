@@ -46,9 +46,9 @@ export function ClarificationScreen({
         </View>
         <TrustBuddy size={64} pose="analysis" />
       </View>
-      <MealPhotoFrame source={photoSource ?? scanPhotoSource} stageText={isLoading ? "범위 다시 계산 중" : "밥 양 확인 대기"} confidenceLabel={analysis.summary.confidenceLabel} confidenceGroup={analysis.summary.confidenceGroup} />
+      <MealPhotoFrame source={photoSource ?? scanPhotoSource} stageText={isLoading ? "섭취량 반영 중" : "섭취량 확인 대기"} confidenceLabel={analysis.summary.confidenceLabel} confidenceGroup={analysis.summary.confidenceGroup} />
       <CalorieRange range={analysis.summary.calorieRange} compact />
-      {isLoading ? <FlowStatusCard title="범위 조정 중" message="선택한 답변을 반영해 칼로리 범위를 다시 좁히고 있어요." /> : null}
+      {isLoading ? <FlowStatusCard title="섭취량 반영 중" message="선택한 답변에 해당하는 음식별 추정치를 반영하고 있어요." /> : null}
       {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
       <ClarificationSheet question={analysis.clarificationQuestion} narrowing={narrowing} selectedValue={selectedValue} disabled={isLoading} onSelect={onSelect} onSkip={onSkip} />
     </ScrollView>

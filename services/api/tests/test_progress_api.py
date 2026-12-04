@@ -34,7 +34,9 @@ def test_progress_history_contains_only_persisted_points_for_the_profile() -> No
         {"logged_on": "2026-02-18", "weight_kg": 74.4},
         {"logged_on": "2026-02-20", "weight_kg": 72.4},
     ]
-    assert progress["latest_weight_kg"] == 80
+    # Legacy malformed dates must not affect the summary while absent from the chart.
+    assert progress["latest_weight_kg"] == 72.4
+    assert progress["weight_change_kg"] == -2.0
 
 
 def test_progress_history_is_bounded_by_measurement_date_not_insertion_order() -> None:

@@ -16,14 +16,6 @@ from app.schemas import (
 from app.services.mock_analysis import get_mock_dashboard_today
 
 
-PORTION_FACTORS = {
-    "half_bowl": 0.8,
-    "one_bowl": 1.0,
-    "large_bowl": 1.2,
-    "unknown": 1.0,
-}
-
-
 def apply_manual_nutrition_override(
     result: AnalysisResult,
     override: MealNutritionOverride,
@@ -56,38 +48,31 @@ def apply_persisted_clarification(
     payload: ClarificationRequest,
 ) -> ClarificationResponse:
     question = result.clarification_question
-    answer = next(
-        (
-            item.value
-            for item in payload.answers
-            if question is not None and item.question_key == question.question_key
-        ),
-        "unknown",
-    )
-    factor = PORTION_FACTORS.get(answer, 1.0)
+    # A retried completed answer must not modify nutrition a second time.
+    if question is None:
+        return ClarificationResponse(status="completed", result=result)
+    if len(payload.answers) != 1 or payload.answers[0].question_key != question.question_key:
+        raise ValueError("clarification_answer_invalid")
+    answer = payload.answers[0].value
+    option = next((item for item in question.options if item.value == answer), None)
+    if option is None:
+        raise ValueError("clarification_answer_invalid")
     clarified = result.model_copy(update={"clarification_question": None})
-    if answer == "unknown":
+    if answer == "unknown" or option.nutrition_estimate is None:
         return ClarificationResponse(status="completed", result=clarified)
 
     before = result.summary.calorie_range
-    midpoint = max(1, round(result.summary.calories_kcal * factor))
-    margin = max(25, round(midpoint * 0.055))
-    after = CalorieRange(low=max(0, midpoint - margin), midpoint=midpoint, high=midpoint + margin)
-    summary = AnalysisSummary(
-        calories_kcal=midpoint,
-        calorie_range=after,
-        protein_g=max(0, round(result.summary.protein_g * factor)),
-        carbs_g=max(0, round(result.summary.carbs_g * factor)),
-        fat_g=max(0, round(result.summary.fat_g * factor)),
-        confidence=max(result.summary.confidence, 0.86),
-        confidence_label="medium_high",
-        confidence_group="certain",
-    )
+    after = option.nutrition_estimate.calorie_range
+    summary = result.summary.model_copy(update={
+        **option.nutrition_estimate.model_dump(exclude={"calorie_range"}),
+        "calorie_range": after,
+        "confidence_group": "estimated",
+    })
     clarified = clarified.model_copy(
         update={
             "stage_text": "확인한 양을 반영했어요",
             "summary": summary,
-            "primary_explanation": "선택한 섭취량을 반영해 열량과 영양소 범위를 좁혔어요.",
+            "primary_explanation": "선택한 양에 해당하는 음식별 추정치를 반영했어요. 소스와 조리법 등 사진에서 확인하기 어려운 점은 여전히 남아 있어요.",
         }
     )
     return ClarificationResponse(
@@ -97,7 +82,7 @@ def apply_persisted_clarification(
             before=before,
             after=after,
             copy=f"섭취량 확인으로 범위가 {before.high - before.low}kcal에서 {after.high - after.low}kcal로 줄었어요.",
-        ),
+        ) if after.high - after.low < before.high - before.low else None,
     )
 
 

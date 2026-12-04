@@ -59,7 +59,7 @@ export function OnboardingScreen({ status, error, target, warnings, onSubmit, on
         </View>
         <View style={styles.heroCopy}>
           <Text style={styles.title}>사진 한 장으로 식단 기록을 시작해요</Text>
-          <Text style={styles.subtitle}>만 18세 이상을 위한 서비스예요. 필요한 정보만 짧게 받고, 나중에 체중 변화와 기록이 쌓이면 목표를 다시 조정해요.</Text>
+          <Text style={styles.subtitle}>만 18세 이상을 위한 서비스예요. 나이·키·체중·활동 정보로 초기 목표를 추정해요. 목표 체중은 선택이며, 계산 결과를 확인한 뒤 시작할 수 있어요.</Text>
         </View>
       </View>
 

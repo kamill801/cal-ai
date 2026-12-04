@@ -298,6 +298,7 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
           body: {
             analysis_job_id: input.analysisJobId,
             result_id: input.resultId,
+            idempotency_key: `${input.analysisJobId}:${input.resultId}`,
             clarification_value: input.clarificationValue,
             profile_id: input.profileId ?? null,
             logged_on: input.loggedOn ?? null,

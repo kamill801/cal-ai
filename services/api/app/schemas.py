@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class GoalType(StrEnum):
@@ -163,17 +163,32 @@ class DashboardTodayResponse(BaseModel):
 
 
 class CalorieRange(BaseModel):
-    low: int
-    midpoint: int
-    high: int
+    low: int = Field(ge=0)
+    midpoint: int = Field(ge=0)
+    high: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def ordered(self) -> CalorieRange:
+        if not self.low <= self.midpoint <= self.high:
+            raise ValueError("calorie_range_unordered")
+        return self
 
 
-class AnalysisSummary(BaseModel):
-    calories_kcal: int
+class NutritionEstimate(BaseModel):
+    calories_kcal: int = Field(ge=0)
     calorie_range: CalorieRange
-    protein_g: int
-    carbs_g: int
-    fat_g: int
+    protein_g: int = Field(ge=0)
+    carbs_g: int = Field(ge=0)
+    fat_g: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def consistent_midpoint(self) -> NutritionEstimate:
+        if self.calories_kcal != self.calorie_range.midpoint:
+            raise ValueError("calorie_midpoint_mismatch")
+        return self
+
+
+class AnalysisSummary(NutritionEstimate):
     confidence: float = Field(ge=0, le=1)
     confidence_label: Literal["high", "medium_high", "medium", "low", "manual"]
     confidence_group: Literal["certain", "estimated", "needs_check", "manual"]
@@ -190,6 +205,8 @@ class ClarificationOption(BaseModel):
     label: str
     value: str
     helper_text: str | None = None
+    # Older persisted jobs remain readable; never invent a correction if this is absent.
+    nutrition_estimate: NutritionEstimate | None = None
 
 
 class ClarificationQuestion(BaseModel):
@@ -272,6 +289,7 @@ class MealLogRequest(BaseModel):
     profile_id: str | None = Field(default=None, min_length=1, max_length=180)
     logged_on: date | None = None
     nutrition_override: MealNutritionOverride | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=180)
 
 
 class SavedImpactResponse(BaseModel):

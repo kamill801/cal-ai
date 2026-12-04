@@ -110,7 +110,7 @@ export function AnalyzeEvidenceScreen({
           onPress={onClarify}
           accessibilityRole="button"
         >
-          <Text style={styles.primaryButtonText}>{canReview ? "결과 확인하기" : "밥 양만 확인하기"}</Text>
+          <Text style={styles.primaryButtonText}>{canReview ? "결과 확인하기" : "섭취량 확인하기"}</Text>
         </TouchableOpacity>
       ) : null}
     </ScrollView>

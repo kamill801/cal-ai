@@ -1441,12 +1441,13 @@ class SQLitePersistenceRepository(AccountDeletionPersistence):
         meal_log_id = meal_log_id or f"meal-log-{uuid4()}"
         created_at = _now_iso()
         with self._connection() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 """
                 insert into meal_logs (
                     meal_log_id, analysis_job_id, result_id, clarification_value,
                     request_json, response_json, created_at
                 ) values (?, ?, ?, ?, ?, ?, ?)
+                on conflict(meal_log_id) do nothing
                 """,
                 (
                     meal_log_id,
@@ -1458,6 +1459,11 @@ class SQLitePersistenceRepository(AccountDeletionPersistence):
                     created_at,
                 ),
             )
+        if cursor.rowcount == 0:
+            existing = self.get_meal_log(meal_log_id)
+            if existing is None:
+                raise PersistenceError("meal_log_persistence_failed")
+            return existing
         return MealLogRecord(
             meal_log_id=meal_log_id,
             analysis_job_id=payload.analysis_job_id,
@@ -2001,12 +2007,13 @@ class PostgresPersistenceRepository(AccountDeletionPersistence):
         meal_log_id = meal_log_id or f"meal-log-{uuid4()}"
         created_at = _now_iso()
         with self._connection() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 """
                 insert into meal_logs (
                     meal_log_id, analysis_job_id, result_id, clarification_value,
                     request_json, response_json, created_at
                 ) values (%s, %s, %s, %s, %s, %s, %s)
+                on conflict(meal_log_id) do nothing
                 """,
                 (
                     meal_log_id,
@@ -2018,6 +2025,11 @@ class PostgresPersistenceRepository(AccountDeletionPersistence):
                     created_at,
                 ),
             )
+        if cursor.rowcount == 0:
+            existing = self.get_meal_log(meal_log_id)
+            if existing is None:
+                raise PersistenceError("meal_log_persistence_failed")
+            return existing
         return MealLogRecord(
             meal_log_id=meal_log_id,
             analysis_job_id=payload.analysis_job_id,

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from secrets import compare_digest
 from time import monotonic
 from typing import Literal
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -650,7 +651,10 @@ def clarify_analysis_job(
                 kind="not_found",
             )
         if provider.uses_persisted_result_operations and record and record.response and record.response.result:
-            response = apply_persisted_clarification(record.response.result, payload)
+            try:
+                response = apply_persisted_clarification(record.response.result, payload)
+            except ValueError as exc:
+                raise api_error(status_code=422, code="clarification_answer_invalid", message="현재 확인 질문의 선택지 중 하나를 골라 주세요.", retryable=False, kind="validation") from exc
         elif provider.uses_persisted_result_operations:
             raise api_error(
                 status_code=404,
@@ -688,6 +692,14 @@ def create_meal_log(
                 kind="not_found",
             )
         stored_result = record.response.result if record and record.response and record.response.result else None
+        meal_log_id = f"meal-log-{uuid5(NAMESPACE_URL, json.dumps([user_id, payload.profile_id, payload.idempotency_key]))}" if payload.idempotency_key else None
+        existing = repository.get_meal_log(meal_log_id) if meal_log_id else None
+        if existing:
+            if existing.request != payload:
+                raise api_error(status_code=409, code="meal_already_saved", message="이 식사는 이미 저장됐어요. 홈에서 저장된 기록을 확인해 주세요.", retryable=False, kind="validation")
+            return existing.response
+        if stored_result and not stored_result.detected_foods and not payload.nutrition_override:
+            raise api_error(status_code=422, code="meal_not_detected", message="사진에서 음식을 확인하지 못했어요. 음식 사진을 다시 선택하거나 영양값을 직접 확인해 주세요.", retryable=False, kind="validation")
         if payload.nutrition_override and stored_result:
             if payload.result_id != stored_result.id:
                 raise api_error(
@@ -732,7 +744,7 @@ def create_meal_log(
                     retryable=False,
                     kind="not_found",
                 )
-            meal_log_id = f"meal-log-{uuid4()}"
+            meal_log_id = meal_log_id or f"meal-log-{uuid4()}"
             response = merge_profile_meal_impact(
                 payload.profile_id,
                 payload,
@@ -741,10 +753,10 @@ def create_meal_log(
                 meal_repository=repository,
                 meal_log_id=meal_log_id,
             )
-        else:
-            meal_log_id = None
-        repository.save_meal_log(payload=payload, response=response, meal_log_id=meal_log_id)
-        return response
+        saved = repository.save_meal_log(payload=payload, response=response, meal_log_id=meal_log_id)
+        if saved.request != payload:
+            raise api_error(status_code=409, code="meal_already_saved", message="이 식사는 이미 저장됐어요. 홈에서 저장된 기록을 확인해 주세요.", retryable=False, kind="validation")
+        return saved.response
     except CoachNotFoundError as exc:
         raise api_error(
             status_code=404,
