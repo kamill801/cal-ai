@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-17",
+  "updated_at": "2026-12-04",
   "app_name": "Trust First Nutrition",
   "package_name": "com.trustfirstnutrition.app",
   "package_confirmed_in_source": true,
@@ -602,5 +602,30 @@
     "operating_policy_approval": "contact_confirmed_pending_retention_provider_and_deletion_exception_facts",
     "Play_review_submission": false,
     "release_or_distribution": false
+  },
+  "active_closed_test_release": {
+    "version": "0.1.6",
+    "version_code": 9,
+    "package_name": "com.trustfirstnutrition.app",
+    "source_commit": "464bc842e9013d5dc625baae35efbb0129f0efe0",
+    "build_id": "842de645-2fa9-4008-89e6-40c34dafb7c8",
+    "track": "Alpha",
+    "build_status": "FINISHED",
+    "play_upload": "version9_AAB_processed_saved_Alpha_and_publishing_overview_verified_2026-12-04",
+    "review_submission": "submitted_13_changes_automatic_checks_complete_UI_changes_under_review_2026-12-04",
+    "testers": "none_selected_Cal_AI_named_list_dialog_prepared_owner_Google_accounts_pending",
+    "public_privacy_policy": "production_READY_canonical_URL_HTTP200_new_notice_verified_2026-12-04",
+    "checks": {
+      "typecheck": "passed",
+      "mobile_smoke": "35_passed_and_async_api_passed",
+      "store_configuration": "59_passed",
+      "public_policy": "55_passed",
+      "android_device_execution": "not_run"
+    },
+    "evidence": "/Users/dd/.codex/visualizations/2026/11/30/01a22cdc-94cf-7872-839f-d1d419c726d6/cal-ai-android-insets/closed-9/QA.md",
+    "aab_sha256": "c29f2fb7a5e6dae8258fa0f4d749fdc851104600549ab3838b63dba489387872",
+    "policy_source_commit": "9ed2819a5a31eaa6e3c3e597e0dddee6a46584d6",
+    "policy_deployment_id": "7wsQwzUoR5ubYqKUNbbmJY3Pnofa",
+    "distribution": "not_yet_available_review_and_tester_designation_pending"
   }
 }
