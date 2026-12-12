@@ -18,7 +18,7 @@ DEFAULT_POLICY_VERSION = "2026-12-04.1"
 
 PAGES = {
     "privacy": ("개인정보처리방침", """
-<p>Trust First Nutrition의 운영자는 아르케입니다. 이 문서는 계정, 식사·운동·신체 체크인과 이용 기록의 처리 경로를 설명합니다. 개인정보 문의와 권리 요청은 <a href="/support">문의 페이지</a>의 이메일로 보낼 수 있습니다.</p>
+<p>말차의 운영자는 아르케입니다. 이 문서는 계정, 식사·운동·신체 체크인과 이용 기록의 처리 경로를 설명합니다. 개인정보 문의와 권리 요청은 <a href="/support">문의 페이지</a>의 이메일로 보낼 수 있습니다.</p>
 <nav aria-label="개인정보 문서 목차"><ul>
 <li><a href="#data">정보와 이용 목적</a></li><li><a href="#consent">건강정보와 선택 동의</a></li><li><a href="#photos">사진과 건강정보</a></li>
 <li><a href="#processors">외부 처리</a></li><li><a href="#retention">보관과 삭제</a></li>
@@ -60,7 +60,7 @@ PAGES = {
 <p>이 페이지의 시행일과 정책 문서 버전은 아래 표시된 문서 기준입니다. 중요한 변경은 변경 내용과 적용일을 서비스에서 안내해야 합니다. 신체 분석 동의에 저장되는 정책 버전은 별도 설정이며, 이 페이지 버전을 바꾸어도 기존 동의가 갱신되거나 다시 수집되지는 않습니다.</p>
 """),
     "terms": ("서비스 이용약관", """
-<h2>서비스 범위</h2><p>Trust First Nutrition은 식사·영양 기록, 목표 관리, 운동 계획과 수행 기록, 신체 체크인 및 코칭을 제공합니다. 운영자는 아르케입니다.</p>
+<h2>서비스 범위</h2><p>말차는 식사·영양 기록, 목표 관리, 운동 계획과 수행 기록, 신체 체크인 및 코칭을 제공합니다. 운영자는 아르케입니다.</p>
 <h2>추정치와 안전</h2><p>사진 분석 결과는 음식의 조리법과 실제 섭취량에 따라 달라지는 추정치입니다. 저장 전에 결과를 확인하고 수정해 주세요. 운동·영양 코칭은 일반적인 정보이며 의료 행위, 진단, 치료나 특정 신체 변화의 보장이 아닙니다. 통증이나 건강상 우려가 있으면 운동을 중단하고 적절한 전문가에게 상담하세요.</p>
 <h2>계정과 이용</h2><p>본인이 이용할 권리가 있는 계정과 사진만 사용해야 합니다. 다른 사람의 사진이나 기록을 동의 없이 업로드하거나 타인의 계정·데이터에 접근해서는 안 됩니다. 사용자는 기록 삭제와 계정 탈퇴를 요청할 수 있습니다.</p>
 <h2>연령과 개인정보</h2><p>이 서비스의 이용 대상은 만 18세 이상입니다. 목표 설정의 입력 만 나이 범위는 18~100세입니다. 이는 자기 입력값 검사이며 실제 나이 확인이나 보호자 동의 확인이 아닙니다. 인증된 계정의 저장 프로필에 만 18세 미만 나이가 있으면 주요 기능 접근을 제한하며, 프로필 확인·삭제와 계정 관리 경로는 유지합니다. 만 18세 미만은 이용할 수 없습니다. 건강·사진 정보, 외부 처리와 보관상의 한계는 <a href="/privacy">개인정보처리방침</a>을 확인해 주세요.</p>
@@ -145,9 +145,9 @@ def render_page(slug: str) -> HTMLResponse:
     title = escape(title)
     lifecycle_notice = lifecycle_settings_notice() if slug in {"privacy", "account-deletion"} else ""
     html = f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} | Trust First Nutrition</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} | 말차</title>
 <style>body{{margin:0;background:#fdf9f2;color:#232722;font-family:system-ui,sans-serif;line-height:1.75}}main{{max-width:720px;margin:auto;padding:40px 22px 64px}}a{{color:#2f6842}}h1{{font-size:28px;line-height:1.35}}h2{{font-size:19px;margin-top:30px}}nav,footer,.metadata{{font-size:14px}}footer{{border-top:1px solid #d9e1d6;margin-top:36px;padding-top:20px}}li{{margin:10px 0}}dt{{font-weight:700;margin-top:18px}}dd{{margin:6px 0 18px}}p,a,li,dd,dt{{overflow-wrap:anywhere}}.notice{{border-left:3px solid #2f6842;padding-left:16px}}a:focus-visible{{outline:3px solid #2f6842;outline-offset:3px}}.skip{{position:absolute;left:12px;top:12px;transform:translateY(-200%);background:#fdf9f2;padding:8px}}.skip:focus{{transform:none}}@media(max-width:480px){{main{{padding-top:32px}}h1{{font-size:26px}}}}</style>
-</head><body><a class="skip" href="#content">본문으로 이동</a><main id="content"><nav aria-label="홈"><a href="/">Trust First Nutrition</a></nav><h1>{title}</h1>
+</head><body><a class="skip" href="#content">본문으로 이동</a><main id="content"><nav aria-label="홈"><a href="/">말차</a></nav><h1>{title}</h1>
 <p class="metadata">시행일(문서 기준): <time datetime="{effective_date}">{effective_date}</time><br>정책 문서 버전: {escape(version)}</p>
 <aside class="notice" aria-label="문서의 확인 범위"><p>이 안내는 코드와 설정 예시를 기준으로 작성한 기술 문서입니다. 실제 운영 설정·제공자 계약·삭제 작업의 실행은 별도 확인이 필요합니다. 최종 법률 검토나 준법 확인을 마쳤다는 뜻이 아닙니다.</p></aside>{lifecycle_notice}{body}
 <footer><p>운영자: {escape(OPERATOR)}<br>문의: <a href="mailto:{escape(SUPPORT_EMAIL, quote=True)}">{escape(SUPPORT_EMAIL)}</a></p>

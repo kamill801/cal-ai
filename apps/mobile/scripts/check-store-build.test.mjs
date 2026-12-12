@@ -92,7 +92,7 @@ test("Vercel web exports use the same origin while native production keeps its A
 test("keeps the intended app identity, version source and narrow permissions", () => {
   const { expo } = readJson("../app.json");
   const eas = readJson("../eas.json");
-  assert.equal(expo.name, "Trust First Nutrition");
+  assert.equal(expo.name, "말차");
   assert.equal(expo.scheme, "trustfirstnutrition");
   assert.equal(expo.android.package, "com.trustfirstnutrition.app");
   assert.equal(expo.version, "0.1.6");

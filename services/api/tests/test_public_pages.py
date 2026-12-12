@@ -65,7 +65,7 @@ def test_public_notices_are_real_html_without_auth(path, title, monkeypatch):
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert title in response.text
-    assert "Trust First Nutrition" in response.text
+    assert "말차" in response.text
     assert "아르케" in response.text
     assert "areche.ai.kr@gmail.com" in response.text
     assert "최종 법률 검토나 준법 확인을 마쳤다는 뜻이 아닙니다" in response.text

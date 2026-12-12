@@ -35,7 +35,7 @@ export function PlanScreen({
           </View>
           <TrustBuddy size={64} pose="coach" />
         </View>
-        <Text style={styles.title}>Cal AI는 지금 무료로 다듬는 중이에요</Text>
+        <Text style={styles.title}>말차는 지금 무료로 다듬는 중이에요</Text>
         <Text style={styles.subtitle}>식사 분석, 운동 계획, 주간 코칭을 먼저 안정적으로 만들고 있어요. 결제 화면은 준비된 뒤에만 열어둘게요.</Text>
       </View>
 
