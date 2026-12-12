@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from secrets import compare_digest
+from time import monotonic
 from typing import Literal
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from app.schemas import (
     ApiErrorDetail,
@@ -36,6 +40,11 @@ from app.schemas import (
 )
 from app.coach_routes import router as coach_router
 from app.admin_routes import router as admin_router
+from app.public_routes import router as public_router
+from app.landing_routes import WEB_DIRECTORY, router as landing_router
+from app.recruitment_routes import router as recruitment_router
+from app.privacy_routes import consent_error, current_consent, router as privacy_router
+from app.account_routes import account_deletion_gate, router as account_router, worker_router as account_worker_router
 from app.analytics_routes import billing_router, router as analytics_router
 from app.services.analysis_provider import (
     AnalysisProviderConfigurationError,
@@ -47,7 +56,9 @@ from app.services.analysis_provider import (
 )
 from app.services.analysis_results import apply_manual_nutrition_override, apply_persisted_clarification, save_persisted_meal
 from app.services.analytics_repository import get_analytics_repository
+from app.services.account_deletion import AccountDeletionError, run_account_deletion_jobs
 from app.services.image_uploads import ImageUploadError, complete_presigned_image_upload, create_mock_image_upload, create_presigned_image_upload, resolve_analysis_image_reference, resolve_image_reference
+from app.services.image_retention import cleanup_expired_image_uploads
 from app.services.mock_analysis import get_mock_dashboard_today
 from app.services.persistence import PersistenceError, PersistenceRepository, get_persistence_repository
 from app.services.storage import StorageConfigurationError, get_storage_adapter, get_storage_readiness
@@ -55,6 +66,8 @@ from app.services.targets import calculate_initial_target
 from app.services.coach import CoachNotFoundError, create_profile, merge_profile_meal_impact
 from app.services.coach_repository import get_coach_repository
 from app.services.auth import AuthConfigurationError, AuthenticationError, authenticate_bearer_token, authentication_required
+from app.services.recruitment import cleanup_expired_recruitment
+from app.services.recruitment_repository import RecruitmentPersistenceError
 
 ApiErrorKind = Literal["provider", "validation", "not_found", "server", "unknown"]
 DEFAULT_CORS_ALLOWED_ORIGINS = (
@@ -84,16 +97,17 @@ app = FastAPI(
     title="Trust-First AI Nutrition Logger API",
     version="0.1.0",
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=get_cors_allowed_origins(),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 app.include_router(coach_router)
 app.include_router(analytics_router)
 app.include_router(billing_router)
 app.include_router(admin_router)
+app.include_router(public_router)
+app.include_router(privacy_router)
+app.include_router(account_router)
+app.include_router(account_worker_router)
+app.include_router(landing_router)
+app.include_router(recruitment_router)
+app.mount("/beta-assets", StaticFiles(directory=WEB_DIRECTORY / "assets"), name="beta-assets")
 
 
 @app.middleware("http")
@@ -105,13 +119,67 @@ async def optional_authentication(request: Request, call_next):
         user = authenticate_bearer_token(request.headers.get("Authorization"))
         request.state.user_id = user.user_id if user else None
         request.state.auth_user = user
+        blocked = account_deletion_gate(request)
+        if blocked is not None:
+            return blocked
     except AuthenticationError:
         detail = ApiErrorDetail(code="authentication_required", message="로그인이 필요해요.", retryable=False, kind="validation")
         return JSONResponse(status_code=401, content={"detail": detail.model_dump()})
     except AuthConfigurationError:
         detail = ApiErrorDetail(code="auth_unavailable", message="로그인 설정을 확인해 주세요.", retryable=False, kind="server")
         return JSONResponse(status_code=503, content={"detail": detail.model_dump()})
+    path = request.url.path.rstrip("/")
+    feature_request = (
+        request.method != "DELETE"
+        and not (request.method == "GET" and path == "/v1/profiles/me")
+        and any(
+            path == prefix or path.startswith(prefix + "/")
+            for prefix in (
+                "/v1/onboarding", "/v1/dashboard", "/v1/profiles", "/v1/image-uploads",
+                "/image-uploads", "/v1/analysis-jobs", "/v1/meal-logs",
+            )
+        )
+    )
+    if user is not None and feature_request:
+        try:
+            underage = await run_in_threadpool(lambda: get_coach_repository().has_underage_profile(user.user_id))
+        except (PersistenceError, OSError):
+            detail = ApiErrorDetail(
+                code="age_eligibility_unavailable", message="이용 가능 연령을 확인할 수 없어요. 잠시 후 다시 시도해 주세요.",
+                retryable=True, kind="server",
+            )
+            return JSONResponse(status_code=503, content={"detail": detail.model_dump()})
+        if underage:
+            detail = ApiErrorDetail(
+                code="age_restricted", message="이 서비스는 만 18세 이상만 이용할 수 있어요.",
+                retryable=False, kind="validation",
+            )
+            return JSONResponse(status_code=403, content={"detail": detail.model_dump()})
+    analytics_request = path.startswith("/v1/analytics/") and request.method == "POST"
+    if authentication_required() and user is not None and (feature_request or analytics_request):
+        try:
+            consent = await run_in_threadpool(current_consent, user.user_id)
+        except PersistenceError:
+            return JSONResponse(status_code=503, content={
+                "detail": consent_error("privacy_consent_unavailable", unavailable=True),
+            })
+        code = None
+        if not consent.health_data_consent:
+            code = "health_data_consent_required"
+        elif analytics_request and not consent.analytics_consent:
+            code = "analytics_consent_required"
+        if code:
+            return JSONResponse(status_code=403, content={"detail": consent_error(code)})
     return await call_next(request)
+
+
+# Register CORS last so it also wraps early access-gate responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_cors_allowed_origins(),
+    allow_methods=["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
+    allow_headers=["*"],
+)
 
 
 def api_error(*, status_code: int, code: str, message: str, retryable: bool, kind: ApiErrorKind) -> HTTPException:
@@ -327,8 +395,8 @@ def ready() -> ReadyResponse:
 @app.get("/internal/cleanup-images", response_model=RetentionCleanupResponse)
 def cleanup_expired_images(
     request: Request,
-    repository: PersistenceRepository = Depends(persistence_repository),
 ) -> RetentionCleanupResponse:
+    started_at = monotonic()
     expected_secret = os.environ.get("CRON_SECRET", "")
     provided = request.headers.get("Authorization", "")
     if not expected_secret or not compare_digest(provided, f"Bearer {expected_secret}"):
@@ -340,27 +408,59 @@ def cleanup_expired_images(
             kind="validation",
         )
 
+    # Independent beta-only cleanup must run even if image/account providers fail.
+    beta_cleanup_failed = False
     try:
-        storage = get_storage_adapter()
-        expired = repository.list_expired_image_uploads(datetime.now(UTC).isoformat(timespec="seconds"))
-        for image_record in expired:
-            if image_record.object_key:
-                if image_record.storage_provider != storage.provider:
-                    raise StorageConfigurationError("stored image provider does not match active storage provider")
-                repository.mark_image_upload_deleting(image_record.image_upload_id)
-                storage.delete_object(object_key=image_record.object_key)
-            repository.mark_image_upload_deleted(image_record.image_upload_id)
-        return RetentionCleanupResponse(status="ok", deleted_images=len(expired))
-    except StorageConfigurationError as exc:
+        cleanup_expired_recruitment()
+    except RecruitmentPersistenceError:
+        beta_cleanup_failed = True
+
+    deadline = started_at + 45
+    account_failed = False
+    if os.environ.get("ACCOUNT_DELETION_WORKER_ENABLED", "false").strip().lower() == "true":
+        # Reserve account progress and leave 20s for two-call retention erasure/checkpoints.
+        remaining = min(25, deadline - monotonic() - 20)
+        if remaining < 20:
+            account_failed = True
+        else:
+            try:
+                jobs = run_account_deletion_jobs(max_jobs=3, max_objects=5, budget_seconds=remaining)
+                account_failed = bool(jobs["failed"])
+            except (AccountDeletionError, PersistenceError):
+                account_failed = True
+
+    deleted_images = 0
+    # Cron authentication must not implicitly authorize a production-wide photo sweep.
+    if os.environ.get("IMAGE_RETENTION_ENABLED", "false").strip().lower() == "true":
+        try:
+            repository = get_persistence_repository()
+            deleted_images = cleanup_expired_image_uploads(
+                repository, storage_factory=get_storage_adapter,
+                now_iso=datetime.now(UTC).isoformat(timespec="seconds"), deadline=deadline, clock=monotonic,
+            )
+        except PersistenceError:
+            raise persistence_unavailable_error() from None
+        except (StorageConfigurationError, OSError, ValueError):
+            raise api_error(
+                status_code=503,
+                code="storage_cleanup_unavailable",
+                message="사진 보관 기간 정리를 완료하지 못했어요.",
+                retryable=True,
+                kind="server",
+            ) from None
+    if beta_cleanup_failed:
         raise api_error(
-            status_code=503,
-            code="storage_cleanup_unavailable",
-            message="사진 보관 기간 정리를 완료하지 못했어요.",
-            retryable=True,
-            kind="server",
-        ) from exc
-    except PersistenceError as exc:
-        raise persistence_unavailable_error() from exc
+            status_code=503, code="recruitment_cleanup_unavailable",
+            message="베타 신청 보관 기간 정리를 완료하지 못했어요.",
+            retryable=True, kind="server",
+        ) from None
+    if account_failed:
+        raise api_error(
+            status_code=503, code="account_deletion_cleanup_unavailable",
+            message="계정 삭제 정리를 완료하지 못했어요. 서버 작업을 다시 확인해 주세요.",
+            retryable=True, kind="server",
+        ) from None
+    return RetentionCleanupResponse(status="ok", deleted_images=deleted_images)
 
 
 @app.post("/v1/onboarding", response_model=OnboardingResponse)
@@ -551,7 +651,10 @@ def clarify_analysis_job(
                 kind="not_found",
             )
         if provider.uses_persisted_result_operations and record and record.response and record.response.result:
-            response = apply_persisted_clarification(record.response.result, payload)
+            try:
+                response = apply_persisted_clarification(record.response.result, payload)
+            except ValueError as exc:
+                raise api_error(status_code=422, code="clarification_answer_invalid", message="현재 확인 질문의 선택지 중 하나를 골라 주세요.", retryable=False, kind="validation") from exc
         elif provider.uses_persisted_result_operations:
             raise api_error(
                 status_code=404,
@@ -589,6 +692,14 @@ def create_meal_log(
                 kind="not_found",
             )
         stored_result = record.response.result if record and record.response and record.response.result else None
+        meal_log_id = f"meal-log-{uuid5(NAMESPACE_URL, json.dumps([user_id, payload.profile_id, payload.idempotency_key]))}" if payload.idempotency_key else None
+        existing = repository.get_meal_log(meal_log_id) if meal_log_id else None
+        if existing:
+            if existing.request != payload:
+                raise api_error(status_code=409, code="meal_already_saved", message="이 식사는 이미 저장됐어요. 홈에서 저장된 기록을 확인해 주세요.", retryable=False, kind="validation")
+            return existing.response
+        if stored_result and not stored_result.detected_foods and not payload.nutrition_override:
+            raise api_error(status_code=422, code="meal_not_detected", message="사진에서 음식을 확인하지 못했어요. 음식 사진을 다시 선택하거나 영양값을 직접 확인해 주세요.", retryable=False, kind="validation")
         if payload.nutrition_override and stored_result:
             if payload.result_id != stored_result.id:
                 raise api_error(
@@ -633,7 +744,7 @@ def create_meal_log(
                     retryable=False,
                     kind="not_found",
                 )
-            meal_log_id = f"meal-log-{uuid4()}"
+            meal_log_id = meal_log_id or f"meal-log-{uuid4()}"
             response = merge_profile_meal_impact(
                 payload.profile_id,
                 payload,
@@ -642,10 +753,10 @@ def create_meal_log(
                 meal_repository=repository,
                 meal_log_id=meal_log_id,
             )
-        else:
-            meal_log_id = None
-        repository.save_meal_log(payload=payload, response=response, meal_log_id=meal_log_id)
-        return response
+        saved = repository.save_meal_log(payload=payload, response=response, meal_log_id=meal_log_id)
+        if saved.request != payload:
+            raise api_error(status_code=409, code="meal_already_saved", message="이 식사는 이미 저장됐어요. 홈에서 저장된 기록을 확인해 주세요.", retryable=False, kind="validation")
+        return saved.response
     except CoachNotFoundError as exc:
         raise api_error(
             status_code=404,

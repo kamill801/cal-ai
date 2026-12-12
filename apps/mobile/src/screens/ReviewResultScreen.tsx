@@ -22,7 +22,8 @@ export function ReviewResultScreen({
   onSave,
   onEdit,
   onApplyManualAdjustment,
-  onRetry
+  onRetry,
+  onReturnHome
 }: {
   analysis: AnalysisResult;
   photoSource?: ImageSourcePropType;
@@ -33,8 +34,11 @@ export function ReviewResultScreen({
   onEdit: () => void;
   onApplyManualAdjustment: (override: MealNutritionOverride) => void;
   onRetry: () => void;
+  onReturnHome: () => void;
 }) {
   const isSaving = status === "loading";
+  const mealNotDetected = !analysis.detectedFoods.length && analysis.summary.confidenceGroup !== "manual";
+  const saveDisabled = isSaving || mealNotDetected || error?.retryable === false;
   const [showEvidence, setShowEvidence] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [mealName, setMealName] = useState(analysis.mealName);
@@ -75,9 +79,9 @@ export function ReviewResultScreen({
       <View style={styles.header}>
         <View style={styles.headerCopy}>
           <Text style={styles.title}>분석 결과</Text>
-          <Text style={styles.subtitle}>{isSaving ? "식사 기록으로 저장하고 있어요" : "사진 한 장으로 믿을 수 있는 범위를 만들었어요"}</Text>
+          <Text style={styles.subtitle}>{isSaving ? "식사 기록으로 저장하고 있어요" : "사진으로 추정한 값이에요. 저장 전에 확인해 주세요."}</Text>
         </View>
-        <TrustBuddy size={104} pose="analysis" />
+        <TrustBuddy size={80} pose="analysis" />
       </View>
 
       <View style={styles.photoStage}>
@@ -102,6 +106,12 @@ export function ReviewResultScreen({
 
       {isSaving ? <FlowStatusCard title="저장 중" message="식사 기록과 오늘 대시보드를 업데이트하고 있어요." /> : null}
       {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
+      {mealNotDetected ? <FlowStatusCard title="음식을 확인하지 못했어요" message="음식 사진을 다시 선택하거나, 수정에서 음식 이름과 영양값을 직접 확인해 주세요. 확인 전에는 저장하지 않아요." /> : null}
+      {(mealNotDetected || error?.retryable === false) && !isSaving ? (
+        <TouchableOpacity onPress={onReturnHome} accessibilityRole="button" style={styles.textButton}>
+          <Text style={styles.textButtonText}>오늘로 돌아가 기록 확인·다른 사진 선택</Text>
+        </TouchableOpacity>
+      ) : null}
 
       <View style={styles.foodCard}>
         <View style={styles.foodHeader}>
@@ -138,7 +148,6 @@ export function ReviewResultScreen({
               <Text style={styles.sectionTitle}>직접 확인한 값으로 수정</Text>
               <Text style={styles.editorHelp}>음식 이름이나 영양값이 다르면 저장 전에 고칠 수 있어요.</Text>
             </View>
-            <TrustBuddy size={80} pose="coach" />
           </View>
           <TextInput
             style={styles.nameInput}
@@ -179,7 +188,7 @@ export function ReviewResultScreen({
         <TouchableOpacity activeOpacity={0.82} style={[styles.secondaryButton, isSaving && styles.buttonDisabled]} disabled={isSaving} onPress={() => setShowEditor((visible) => !visible)} accessibilityRole="button" accessibilityState={{ disabled: isSaving, expanded: showEditor }}>
           <Text style={styles.secondaryButtonText}>{showEditor ? "수정 닫기" : "수정"}</Text>
         </TouchableOpacity>
-        <TouchableOpacity activeOpacity={0.86} style={[styles.primaryButton, isSaving && styles.buttonDisabled]} disabled={isSaving} onPress={onSave} accessibilityRole="button" accessibilityState={{ disabled: isSaving, busy: isSaving }}>
+        <TouchableOpacity activeOpacity={0.86} style={[styles.primaryButton, saveDisabled && styles.buttonDisabled]} disabled={saveDisabled} onPress={onSave} accessibilityRole="button" accessibilityState={{ disabled: saveDisabled, busy: isSaving }}>
           <Text style={styles.primaryButtonText}>{isSaving ? "저장 중" : "식사로 기록"}</Text>
         </TouchableOpacity>
       </View>

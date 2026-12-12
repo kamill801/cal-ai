@@ -21,7 +21,7 @@ export function ClarificationSheet({
   return (
     <View style={styles.sheet} accessibilityLabel="한 번만 확인하는 보정 질문">
       <View style={styles.handle} />
-      <Text style={styles.eyebrow}>밥 양만 확인하면 더 정확해져요</Text>
+      <Text style={styles.eyebrow}>먹은 양을 한 번만 확인해요</Text>
       <Text style={styles.question}>{question.question}</Text>
       <Text style={styles.helper}>{question.helperText}</Text>
       <View style={styles.chipWrap}>
@@ -45,7 +45,7 @@ export function ClarificationSheet({
       </View>
       {narrowing ? <RangeNarrowing narrowing={narrowing} /> : null}
       <TouchableOpacity activeOpacity={0.82} style={[styles.skipButton, disabled && styles.disabled]} disabled={disabled} onPress={onSkip}>
-        <Text style={styles.skipText}>잘 모르겠다면 그대로 저장해도 돼요</Text>
+        <Text style={styles.skipText}>잘 모르겠어요 · 처음 추정으로 계속</Text>
       </TouchableOpacity>
     </View>
   );

@@ -297,7 +297,7 @@ V1은 streak이나 badge를 핵심 리텐션으로 삼지 않는다. 신뢰와 �
 
 ## 17. Open Questions
 
-- 최종 브랜드명
+- ~~최종 브랜드명~~ → 2026-12-12 **말차** (영문 Malcha)로 확정. 영문은 Matcha가 아닌 Malcha를 쓴다(같은 기능의 "Matcha AI" 칼로리 앱이 스토어에 있음). Android 패키지명 `com.trustfirstnutrition.app`, Expo slug, URL scheme은 유지한다.
 - iOS/Android 동시 출시 여부
 - 결제 방식과 가격
 - 무료 스캔 제한

@@ -2,11 +2,21 @@ import { ApiClientError, createCalAiApiClient } from "../api";
 import { uploadImageToStorage } from "../api/imageUpload";
 import type { ScanToSaveCommand } from "../flow/scanToSaveFlow";
 
+async function consentedApiClient(baseUrl: string, accessToken?: string) {
+  const client = createCalAiApiClient(baseUrl, accessToken);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({
+    policy_version: "fixture-current", health_data_consent: true, analytics_consent: false, consented_at: "2026-11-16T00:00:00Z"
+  }) } as Response)) as typeof fetch;
+  try { await client.getPrivacyConsent(); } finally { globalThis.fetch = previousFetch; }
+  return client;
+}
+
 async function expectNetworkError(): Promise<void> {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (() => Promise.reject(new TypeError("connection refused"))) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:0").getTodayDashboard();
+    await createCalAiApiClient("http://127.0.0.1:0").getPrivacyConsent();
     throw new Error("expected network error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "network_error" || error.kind !== "network" || !error.retryable) {
@@ -34,7 +44,7 @@ async function expectProviderUnavailable(): Promise<void> {
         })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected http error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "analysis_provider_unavailable" || error.status !== 503 || error.kind !== "provider" || error.retryable) {
@@ -63,7 +73,7 @@ async function expectImageUploadMapsResponse(): Promise<void> {
     return Promise.reject(new Error("unexpected request"));
   }) as typeof fetch;
   try {
-    const uploaded = await createCalAiApiClient("http://127.0.0.1:8015").uploadImage({
+    const uploaded = await (await consentedApiClient("http://127.0.0.1:8015")).uploadImage({
       localAssetId: "local-demo-meal-preview",
       fileName: "meal-preview.png",
       contentType: "image/png",
@@ -100,7 +110,7 @@ async function expectOnboardingMapsResponse(): Promise<void> {
     return Promise.reject(new Error("unexpected request"));
   }) as typeof fetch;
   try {
-    const onboarded = await createCalAiApiClient("http://127.0.0.1:8015").createOnboarding({
+    const onboarded = await (await consentedApiClient("http://127.0.0.1:8015")).createOnboarding({
       age: 29,
       sex: "male",
       heightCm: 172,
@@ -133,12 +143,22 @@ async function expectAuthenticatedProfileMapsResponse(): Promise<void> {
     return Promise.reject(new Error("unexpected request"));
   }) as typeof fetch;
   try {
-    const profile = await createCalAiApiClient("http://127.0.0.1:8015", "session-token").getAuthenticatedProfile();
-    if (profile.profileId !== "server-profile-1") {
-      throw new Error("authenticated profile response did not map");
-    }
-    if (calls[0]?.authorization !== "Bearer session-token") {
-      throw new Error("authenticated profile discovery must include the session bearer token");
+    for (const [baseUrl, expectedUrl] of [
+      ["http://127.0.0.1:8015", "http://127.0.0.1:8015/v1/profiles/me"],
+      ["/", "/v1/profiles/me"],
+      ["", "/v1/profiles/me"]
+    ]) {
+      calls.length = 0;
+      const profile = await (await consentedApiClient(baseUrl, "session-token")).getAuthenticatedProfile();
+      if (profile.profileId !== "server-profile-1") {
+        throw new Error("authenticated profile response did not map");
+      }
+      if (calls.length !== 1 || calls[0]?.url !== expectedUrl) {
+        throw new Error("authenticated profile discovery must preserve the configured API origin");
+      }
+      if (calls[0]?.authorization !== "Bearer session-token") {
+        throw new Error("authenticated profile discovery must include the session bearer token");
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;
@@ -183,7 +203,7 @@ async function expectPresignedUploadContract(): Promise<void> {
     return Promise.reject(new Error("unexpected request"));
   }) as typeof fetch;
   try {
-    const client = createCalAiApiClient("http://127.0.0.1:8015");
+    const client = await consentedApiClient("http://127.0.0.1:8015");
     const presigned = await client.presignImageUpload({
       localAssetId: "local-demo-meal-preview",
       fileName: "meal-preview.png",
@@ -258,7 +278,7 @@ async function expectLocalPresignedUploadSkipsNetworkPut(): Promise<void> {
       contentType: "image/png",
       byteSize: 4
     };
-    const result = await uploadImageToStorage(command, createCalAiApiClient("http://127.0.0.1:8015"));
+    const result = await uploadImageToStorage(command, await consentedApiClient("http://127.0.0.1:8015"));
     if (result.imageUploadId !== "image-upload-local" || calls.some((call) => call.startsWith("local-upload://"))) {
       throw new Error("local presigned upload should skip direct network PUT");
     }
@@ -284,7 +304,7 @@ async function expectProviderDryRun(): Promise<void> {
         })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected dry-run provider error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "analysis_provider_dry_run" || error.kind !== "provider" || error.retryable) {
@@ -312,7 +332,7 @@ async function expectMalformedOutput(): Promise<void> {
         })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected malformed-output provider error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "analysis_output_malformed" || error.kind !== "provider" || !error.retryable) {
@@ -340,7 +360,7 @@ async function expectValidationError(): Promise<void> {
         })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected validation error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "validation_error" || error.kind !== "validation" || error.retryable) {
@@ -360,7 +380,7 @@ async function expectMalformedErrorFallback(): Promise<void> {
       json: () => Promise.reject(new SyntaxError("invalid json"))
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected fallback server error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "http_500" || error.kind !== "server" || !error.retryable) {
@@ -388,7 +408,7 @@ async function expectInvalidKindFallsBackToStatus(): Promise<void> {
         })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected invalid-kind fallback error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "http_503" || error.kind !== "server" || !error.retryable) {
@@ -408,7 +428,7 @@ async function expectTimeoutStatusFallback(): Promise<void> {
       json: () => Promise.resolve({ detail: "Request Timeout" })
     } as Response)) as typeof fetch;
   try {
-    await createCalAiApiClient("http://127.0.0.1:8015").getTodayDashboard();
+    await (await consentedApiClient("http://127.0.0.1:8015")).getTodayDashboard();
     throw new Error("expected timeout fallback error");
   } catch (error) {
     if (!(error instanceof ApiClientError) || error.code !== "http_408" || error.kind !== "timeout" || !error.retryable) {
@@ -499,7 +519,7 @@ async function expectCoachContractsMap(): Promise<void> {
     return Promise.reject(new Error("unexpected request"));
   }) as typeof fetch;
   try {
-    const client = createCalAiApiClient("http://127.0.0.1:8015", "session-token");
+    const client = await consentedApiClient("http://127.0.0.1:8015", "session-token");
     const dashboard = await client.getCoachDashboard("profile-1");
     const plan = await client.generateWorkoutPlan("profile-1");
     const history = await client.getWorkoutHistory("profile-1");
@@ -524,6 +544,37 @@ async function expectCoachContractsMap(): Promise<void> {
   }
 }
 
+async function expectSelfOnlyAccountDeletion(): Promise<void> {
+  const originalFetch = globalThis.fetch;
+  let outcome: "deleted" | "pending" = "deleted";
+  globalThis.fetch = ((url, init) => {
+    if (String(url) !== "https://api.example.test/v1/account" || init?.method !== "DELETE" || init?.body !== JSON.stringify({ confirm: true })) throw new Error("account deletion must not accept owner or profile identifiers");
+    if ((init.headers as Record<string, string>).Authorization !== "Bearer fixture-session") throw new Error("account deletion requires current authentication");
+    return Promise.resolve({ ok: true, status: outcome === "deleted" ? 200 : 202, json: () => Promise.resolve({ status: outcome }) } as Response);
+  }) as typeof fetch;
+  try {
+    const response = await createCalAiApiClient("https://api.example.test", "fixture-session").deleteAccount();
+    if (response.status !== "deleted") throw new Error("account deletion confirmation missing");
+    outcome = "pending";
+    const pending = await createCalAiApiClient("https://api.example.test", "fixture-session").deleteAccount();
+    if (pending.status !== "pending") throw new Error("accepted deletion must not be reported complete");
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({}) } as Response)) as typeof fetch;
+    try {
+      await createCalAiApiClient("https://api.example.test", "fixture-session").deleteAccount();
+      throw new Error("malformed deletion response accepted");
+    } catch (error) {
+      if (!(error instanceof ApiClientError) || error.code !== "account_deletion_response_invalid") throw error;
+    }
+    globalThis.fetch = (async () => { throw new Error("offline-before-send"); }) as typeof fetch;
+    try {
+      await createCalAiApiClient("https://api.example.test", "fixture-session").deleteAccount();
+      throw new Error("offline deletion accepted");
+    } catch (error) {
+      if (!(error instanceof ApiClientError) || error.code !== "network_error") throw error;
+    }
+  } finally { globalThis.fetch = originalFetch; }
+}
+
 export async function runApiClientSmoke(): Promise<void> {
   await expectNetworkError();
   await expectAuthenticatedProfileMapsResponse();
@@ -539,4 +590,5 @@ export async function runApiClientSmoke(): Promise<void> {
   await expectInvalidKindFallsBackToStatus();
   await expectTimeoutStatusFallback();
   await expectCoachContractsMap();
+  await expectSelfOnlyAccountDeletion();
 }

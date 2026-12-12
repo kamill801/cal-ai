@@ -10,23 +10,17 @@ from pydantic import BaseModel, Field, field_validator
 AnalyticsProperty = str | int | float | bool | None
 ANALYTICS_ALLOWED_PROPERTY_KEYS = frozenset(
     {
-        "answer",
         "byte_size",
-        "clarification",
         "code",
         "confidence",
         "content_type",
-        "duration_minutes",
         "exercise_count",
-        "goal_type",
         "provider",
         "question_key",
         "result_id",
-        "session_rpe",
         "source",
         "stage",
         "status",
-        "training_frequency",
         "workout_day_id",
     }
 )
@@ -182,6 +176,21 @@ class AdminUserDetailResponse(BaseModel):
     user: AdminUserSummary
     recent_activity: list[AdminActivityItem]
     payments: list[AdminPaymentSummary]
+
+
+class AdminBetaApplication(BaseModel):
+    id: str
+    email: str
+    created_at: datetime
+    play_invite_eligible: bool
+
+
+class AdminBetaApplicationsResponse(BaseModel):
+    generated_at: datetime
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(ge=0, le=100000)
+    applications: list[AdminBetaApplication] = Field(max_length=100)
 
 
 class BillingStatusResponse(BaseModel):

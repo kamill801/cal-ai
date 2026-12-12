@@ -1,4 +1,4 @@
-import type { AnalysisJobViewModel, AnalysisResult, ClientErrorKind, DashboardTodayResponse, MealNutritionOverride, MealType, NutritionTarget, RangeNarrowingResult, SavedImpactViewModel } from "@cal-ai/shared";
+import type { AnalysisJobViewModel, AnalysisResult, ClientErrorKind, CoachDashboard, DashboardTodayResponse, MealNutritionOverride, MealType, NutritionTarget, RangeNarrowingResult, SavedImpactViewModel } from "@cal-ai/shared";
 import { todayDashboard } from "../mockData";
 import type { SelectedMealImage } from "./selectedMealImage";
 import { titleForApiError, type FlowError, type RequestStatus } from "./scanToSaveErrors";
@@ -177,7 +177,7 @@ export function scanToSaveReducer(state: ScanToSaveState, action: ScanToSaveActi
       };
     }
     case "SAVE_MEAL":
-      if (state.screen !== "review" || state.status === "loading" || state.error?.retryable === false || !state.analysis || !state.analysisJobId) {
+      if (state.screen !== "review" || state.status === "loading" || state.error?.retryable === false || !state.analysis || !state.analysisJobId || (!state.analysis.detectedFoods.length && !state.nutritionOverride)) {
         return state;
       }
       return withCommand(
@@ -298,4 +298,29 @@ function applyLoadedJob(state: ScanToSaveState, job: AnalysisJobViewModel): Scan
 function withCommand(state: ScanToSaveState, createCommand: (requestId: number) => ScanToSaveCommand): ScanToSaveState {
   const requestId = state.requestSeq + 1;
   return { ...state, requestSeq: requestId, pendingCommand: createCommand(requestId) };
+}
+
+// Use the successful save receipt immediately, even if a later multi-tab refresh fails.
+export function mergeSavedMealDashboard(current: CoachDashboard | undefined, impact: SavedImpactViewModel): CoachDashboard | undefined {
+  if (!current) return undefined;
+  const { dashboard } = impact;
+  const remaining = {
+    caloriesKcal: Math.max(0, dashboard.target.caloriesKcal - dashboard.consumed.caloriesKcal),
+    proteinG: Math.max(0, dashboard.target.proteinG - dashboard.consumed.proteinG),
+    carbsG: Math.max(0, dashboard.target.carbsG - dashboard.consumed.carbsG),
+    fatG: Math.max(0, dashboard.target.fatG - dashboard.consumed.fatG)
+  };
+  return {
+    ...current,
+    date: dashboard.date,
+    meals: dashboard.meals,
+    nutrition: {
+      target: dashboard.target, consumed: dashboard.consumed, remaining,
+      proteinProgress: dashboard.target.proteinG ? dashboard.consumed.proteinG / dashboard.target.proteinG : 0,
+      guidance: impact.nextMealSuggestion
+    },
+    nextAction: current.nextAction.type === "log_meal"
+      ? { type: "check_in", title: "식사를 기록했어요", detail: impact.nextMealSuggestion }
+      : current.nextAction
+  };
 }

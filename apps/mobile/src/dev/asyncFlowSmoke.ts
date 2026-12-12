@@ -1,5 +1,5 @@
-import type { AnalysisJobViewModel, AnalysisResult, SavedImpactViewModel } from "@cal-ai/shared";
-import { createInitialScanToSaveState, scanToSaveReducer, type ScanToSaveState, type SelectedMealImage } from "../flow/scanToSaveFlow";
+import type { AnalysisJobViewModel, AnalysisResult, CoachDashboard, SavedImpactViewModel } from "@cal-ai/shared";
+import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type ScanToSaveState, type SelectedMealImage } from "../flow/scanToSaveFlow";
 import { createSavedImpact, initialAnalysis } from "../mockData";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -88,6 +88,21 @@ export function runAsyncFlowSmoke(): void {
   assert(adjusted.analysis?.summary.confidenceLabel === "manual", "manual adjustment marks user-confirmed confidence");
   const adjustedSaving = scanToSaveReducer(adjusted, { type: "SAVE_MEAL" });
   assert(adjustedSaving.pendingCommand?.type === "SAVE_MEAL" && adjustedSaving.pendingCommand.nutritionOverride?.proteinG === 42, "manual values are included in save command");
+  const nonFood = { ...loaded, screen: "review" as const, analysis: { ...initialAnalysis, detectedFoods: [] } };
+  assert(scanToSaveReducer(nonFood, { type: "SAVE_MEAL" }) === nonFood, "a non-food photo cannot become a meal record");
+  const manualFood = scanToSaveReducer(nonFood, { type: "APPLY_MANUAL_ADJUSTMENT", override: { mealName: "라벨 확인", caloriesKcal: 400, proteinG: 20, carbsG: 50, fatG: 13 } });
+  assert(scanToSaveReducer(manualFood, { type: "SAVE_MEAL" }).pendingCommand?.type === "SAVE_MEAL", "explicit manual values can replace an unrecognized photo");
+  const receipt = createSavedImpact(initialAnalysis);
+  const previousDashboard: CoachDashboard = {
+    profileId: "profile", date: "2026-11-30", meals: [],
+    nutrition: { target: receipt.dashboard.target, consumed: { caloriesKcal: 0, proteinG: 0, carbsG: 0, fatG: 0 }, remaining: receipt.dashboard.target, proteinProgress: 0, guidance: "첫 기록 대기" },
+    training: { plannedSessions: 3, completedSessions: 1, recoveryMessage: "회복 확인" },
+    nextAction: { type: "log_meal", title: "첫 식사", detail: "대기" }
+  };
+  const updatedDashboard = mergeSavedMealDashboard(previousDashboard, receipt)!;
+  assert(updatedDashboard.nutrition.consumed === receipt.dashboard.consumed, "save receipt immediately replaces stale home totals before refresh");
+  assert(updatedDashboard.meals === receipt.dashboard.meals && updatedDashboard.training === previousDashboard.training, "save receipt updates meals and preserves workout records");
+  assert(updatedDashboard.nextAction.type !== "log_meal", "home no longer asks for the first meal after a successful save");
   const saving = scanToSaveReducer({ ...loaded, screen: "review", clarificationValue: "unknown" }, { type: "SAVE_MEAL" });
   assert(saving.status === "loading" && saving.pendingCommand?.type === "SAVE_MEAL", "save schedules API command");
   const failedSave = scanToSaveReducer(saving, {
