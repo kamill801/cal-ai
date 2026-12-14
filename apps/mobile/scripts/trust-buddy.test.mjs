@@ -38,12 +38,12 @@ test("production entry never imports the inert visual preview", () => {
 });
 
 for (const pose of poses) {
-  test(`Kongbi ${pose} uses its bundled image and a meaningful Korean image label`, () => {
+  test(`Malcha ${pose} uses its bundled image and a meaningful Korean image label`, () => {
     const image = TrustBuddy({ pose, size: 64 });
     assert.equal(image.type, "Image");
     assert.equal(image.props.source, `../../assets/mascot/mascot-${pose}.png`);
-    assert.match(image.props.accessibilityLabel, /콩비/);
-    assert.ok(image.props.accessibilityLabel.length > "콩비".length);
+    assert.match(image.props.accessibilityLabel, /말차/);
+    assert.ok(image.props.accessibilityLabel.length > "말차".length);
     assert.equal(image.props.accessible, true);
     assert.equal(image.props.accessibilityRole, "image");
     assert.equal(image.props.resizeMode, "contain");
@@ -53,7 +53,7 @@ for (const pose of poses) {
   });
 }
 
-test("Kongbi keeps the existing default size and meal pose, with distinct scene labels", () => {
+test("Malcha keeps the existing default size and meal pose, with distinct scene labels", () => {
   const image = TrustBuddy({});
   assert.equal(image.props.style.width, 82);
   assert.equal(image.props.style.height, 82);
@@ -93,7 +93,7 @@ for (const [file, pose] of [
   ["screens/PrivacyConsentScreen.tsx", "coach"],
   ["components/SavedImpact.tsx", "celebrate"]
 ]) {
-  test(`${file} has one context-appropriate Kongbi without duplicates`, () => {
+  test(`${file} has one context-appropriate Malcha without duplicates`, () => {
     const instances = buddyInstances(file);
     assert.equal(instances.length, 1);
     assert.equal(instances[0].pose, pose);
@@ -112,7 +112,7 @@ test("saved screen uses its existing celebration component without adding a seco
   assert.match(readSource("screens/SavedImpactScreen.tsx"), /<SavedImpact\s/);
 });
 
-test("login replaces the generic shield with Kongbi", () => {
+test("login replaces the generic shield with Malcha", () => {
   assert.ok(!readSource("screens/LoginScreen.tsx").includes("ShieldCheck"));
 });
 
