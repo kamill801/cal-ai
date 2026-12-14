@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,6 +27,9 @@ from app.admin_schemas import (
 )
 from app.services.auth import AuthenticatedUser
 from app.services.persistence import DEFAULT_API_DATA_PATH, PersistenceError
+
+if TYPE_CHECKING:
+    from app.services.revenuecat import BillingEvent
 
 
 REALTIME_WINDOW_MINUTES = 5
@@ -267,6 +271,88 @@ class AnalyticsRepository:
         if not row:
             return "beta", "active"
         return str(row["plan"]), str(row["status"])
+
+    def billing_snapshot(self, user_id: str | None) -> tuple[str, str, datetime | None, bool]:
+        """Return (plan, status, current_period_end, entitled) for the signed-in user."""
+        from app.services.revenuecat import is_entitled
+
+        if not user_id:
+            return "beta", "active", None, False
+        with self._connection() as conn:
+            rows = conn.execute(
+                self._sql(
+                    "select plan, status, current_period_end from billing_subscriptions "
+                    "where user_id = ? order by updated_at desc limit 20"
+                ),
+                (user_id,),
+            ).fetchall()
+        if not rows:
+            return "beta", "active", None, False
+        now = now_utc()
+        parsed = [
+            (str(row["plan"]), str(row["status"]),
+             datetime.fromisoformat(str(row["current_period_end"])) if row["current_period_end"] else None)
+            for row in rows
+        ]
+        for plan, status, period_end in parsed:
+            if is_entitled(status, period_end, now):
+                return plan, status, period_end, True
+        plan, status, period_end = parsed[0]
+        return plan, status, period_end, False
+
+    def apply_billing_event(self, event: "BillingEvent") -> bool:
+        """Apply one RevenueCat event. Older events never overwrite newer state."""
+        owners = sorted({*event.transfer_from, *( [event.transfer_to] if event.transfer_to else [] ),
+                         *([event.subscription.user_id] if event.subscription else []),
+                         *([event.payment.user_id] if event.payment else [])})
+        if not owners:
+            return False
+        changed = False
+        with self._connection() as conn:
+            if not self._postgres:
+                conn.execute("begin immediate")
+            for owner in owners:
+                self._lock_consent_owner(conn, owner)
+            if event.transfer_to and event.transfer_from:
+                placeholders = ", ".join("?" for _ in event.transfer_from)
+                for table in ("billing_subscriptions", "billing_payments"):
+                    cursor = conn.execute(
+                        self._sql(f"update {table} set user_id = ? where provider = 'revenuecat' "
+                                  f"and user_id in ({placeholders})"),
+                        (event.transfer_to, *event.transfer_from),
+                    )
+                    changed = changed or bool(cursor.rowcount)
+            sub = event.subscription
+            if sub is not None:
+                cursor = conn.execute(
+                    self._sql(
+                        "insert into billing_subscriptions (subscription_id, user_id, provider, plan, status, "
+                        "current_period_end, created_at, updated_at) values (?, ?, 'revenuecat', 'pro', ?, ?, ?, ?) "
+                        "on conflict(subscription_id) do update set user_id = excluded.user_id, "
+                        "status = excluded.status, current_period_end = excluded.current_period_end, "
+                        "updated_at = excluded.updated_at "
+                        "where billing_subscriptions.updated_at <= excluded.updated_at"
+                    ),
+                    (sub.subscription_id, sub.user_id, sub.status,
+                     iso(sub.current_period_end) if sub.current_period_end else None,
+                     iso(sub.event_at), iso(sub.event_at)),
+                )
+                changed = changed or bool(cursor.rowcount)
+            pay = event.payment
+            if pay is not None:
+                cursor = conn.execute(
+                    self._sql(
+                        "insert into billing_payments (payment_id, user_id, provider, product_id, amount, currency, "
+                        "status, created_at, updated_at) values (?, ?, 'revenuecat', ?, ?, ?, ?, ?, ?) "
+                        "on conflict(payment_id) do update set status = excluded.status, "
+                        "updated_at = excluded.updated_at "
+                        "where billing_payments.updated_at <= excluded.updated_at"
+                    ),
+                    (pay.payment_id, pay.user_id, pay.product_id, pay.amount, pay.currency, pay.status,
+                     iso(pay.event_at), iso(pay.event_at)),
+                )
+                changed = changed or bool(cursor.rowcount)
+        return changed
 
     def check_ready(self) -> None:
         with self._connection() as conn:
@@ -596,10 +682,12 @@ class AnalyticsRepository:
     def _payments(self, conn: object) -> AdminPaymentOverview:
         records = self._payment_records(conn, limit=30)
         provider_name = (os.environ.get("PAYMENT_PROVIDER") or "").strip() or None
-        provider_configured = provider_name == "groble" and bool(
+        from app.services.revenuecat import revenuecat_configured
+
+        provider_configured = revenuecat_configured() or (provider_name == "groble" and bool(
             (os.environ.get("GROBLE_PRODUCT_ID") or "").strip()
             and (os.environ.get("GROBLE_WEBHOOK_SECRET") or "").strip()
-        )
+        ))
         return AdminPaymentOverview(
             provider_configured=provider_configured,
             provider_name=provider_name,

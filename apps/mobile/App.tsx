@@ -8,6 +8,7 @@ import { createAnalyticsEventClient, createForegroundHeartbeat, type AnalyticsEv
 import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession";
 import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
+import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
@@ -74,6 +75,9 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [billingStatus, setBillingStatus] = useState<BillingStatus | undefined>(undefined);
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | undefined>(undefined);
+  const [proPackages, setProPackages] = useState<ProPackage[]>([]);
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
+  const [purchaseNotice, setPurchaseNotice] = useState<string | undefined>(undefined);
   const [privacyConsent, setPrivacyConsent] = useState<PrivacyConsentStatus>();
   const [privacyStatus, setPrivacyStatus] = useState<RequestStatus>("loading");
   const [privacyError, setPrivacyError] = useState<string>();
@@ -383,6 +387,26 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     });
   }, [state.analysis, state.screen, trackEvent]);
 
+  const purchaseUserId = auth.enabled ? auth.session?.user.id : undefined;
+
+  useEffect(() => {
+    if (!purchaseUserId) {
+      setProPackages([]);
+      void disconnectPurchases();
+    }
+  }, [purchaseUserId]);
+
+  const refreshBillingStatus = useCallback(async (): Promise<BillingStatus | undefined> => {
+    try {
+      const status = await apiClient.getBillingStatus();
+      setBillingStatus(status);
+      return status;
+    } catch (error: unknown) {
+      setBillingError(error instanceof ApiClientError ? error.userMessage : "플랜 상태를 불러오지 못했어요.");
+      return undefined;
+    }
+  }, [apiClient]);
+
   useEffect(() => {
     if (!healthConsentAccepted || appScreen !== "plan") {
       return;
@@ -390,27 +414,72 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     let isCurrent = true;
     setBillingLoading(true);
     setBillingError(undefined);
-    void apiClient
-      .getBillingStatus()
-      .then((status) => {
-        if (isCurrent) {
-          setBillingStatus(status);
+    setPurchaseNotice(undefined);
+    void (async () => {
+      const status = await refreshBillingStatus();
+      // Store products load only when the server can confirm the purchase afterwards.
+      if (isCurrent && status?.checkoutAvailable && !status.entitled && purchaseUserId && storePurchasesSupported()) {
+        try {
+          if (await connectPurchases(purchaseUserId)) {
+            const packages = await loadProPackages();
+            if (isCurrent) setProPackages(packages);
+          }
+        } catch {
+          if (isCurrent) setBillingError("Google Play 상품을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
         }
-      })
-      .catch((error: unknown) => {
-        if (isCurrent) {
-          setBillingError(error instanceof ApiClientError ? error.userMessage : "플랜 상태를 불러오지 못했어요.");
-        }
-      })
-      .finally(() => {
-        if (isCurrent) {
-          setBillingLoading(false);
-        }
-      });
+      }
+      if (isCurrent) setBillingLoading(false);
+    })();
     return () => {
       isCurrent = false;
     };
-  }, [apiClient, appScreen, healthConsentAccepted]);
+  }, [appScreen, healthConsentAccepted, purchaseUserId, refreshBillingStatus]);
+
+  const waitForProAccess = useCallback(async (): Promise<boolean> => {
+    // Pro opens after RevenueCat's webhook reaches the API, usually within seconds.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const status = await refreshBillingStatus();
+      if (status?.entitled) return true;
+      await delay(2000);
+    }
+    return false;
+  }, [refreshBillingStatus]);
+
+  const startProPurchase = useCallback(async (packageId: string) => {
+    if (purchaseBusy) return;
+    setPurchaseBusy(true);
+    setBillingError(undefined);
+    setPurchaseNotice(undefined);
+    trackEvent("checkout_started", "plan", { provider: "revenuecat" });
+    try {
+      const result = await purchaseProPackage(packageId);
+      if (result.kind === "failed") {
+        setBillingError(result.message);
+      } else if (result.kind === "purchased") {
+        setPurchaseNotice((await waitForProAccess())
+          ? "Pro가 시작됐어요."
+          : "결제는 완료됐어요. Pro 반영까지 조금 걸릴 수 있어요. 잠시 후 이 화면을 다시 열어 주세요.");
+      }
+    } finally {
+      setPurchaseBusy(false);
+    }
+  }, [purchaseBusy, trackEvent, waitForProAccess]);
+
+  const restoreProPurchase = useCallback(async () => {
+    if (purchaseBusy || !purchaseUserId) return;
+    setPurchaseBusy(true);
+    setBillingError(undefined);
+    setPurchaseNotice(undefined);
+    try {
+      await connectPurchases(purchaseUserId);
+      await restoreProPurchases();
+      setPurchaseNotice((await waitForProAccess()) ? "구매 내역을 복원했어요." : "복원할 Pro 구독을 찾지 못했어요.");
+    } catch {
+      setBillingError("구매 내역을 복원하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setPurchaseBusy(false);
+    }
+  }, [purchaseBusy, purchaseUserId, waitForProAccess]);
 
   useEffect(() => {
     const command = state.pendingCommand;
@@ -1123,14 +1192,17 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       {state.screen === "today" && appScreen === "plan" ? (
         <PlanScreen
           onBack={() => setAppScreen("today")}
-          configured={billingStatus?.checkoutAvailable ?? false}
+          configured={(billingStatus?.checkoutAvailable ?? false) && proPackages.length > 0}
+          entitled={billingStatus?.entitled ?? false}
+          periodEnd={billingStatus?.currentPeriodEnd}
+          packages={proPackages}
           loading={billingLoading}
+          busy={purchaseBusy}
           error={billingError}
+          notice={purchaseNotice}
           statusMessage={billingStatus?.message}
-          onCheckout={() => {
-            trackEvent("checkout_started", "plan", { provider: billingStatus?.provider ?? "unconfigured" });
-            Alert.alert("결제 준비 중", "안전한 주문 생성과 결제 결과 확인을 연결한 뒤 Pro 결제를 열 예정이에요.");
-          }}
+          onPurchase={(packageId) => void startProPurchase(packageId)}
+          onRestore={purchaseUserId && storePurchasesSupported() ? () => void restoreProPurchase() : undefined}
         />
       ) : null}
       {state.screen === "today" && appScreen === "today" ? (

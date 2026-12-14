@@ -35,6 +35,10 @@
       "dest": "api/index.py"
     },
     {
+      "src": "/webhooks/revenuecat",
+      "dest": "api/index.py"
+    },
+    {
       "src": "/image-uploads/(.*)",
       "dest": "api/index.py"
     },

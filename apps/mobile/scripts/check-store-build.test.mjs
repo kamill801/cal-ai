@@ -80,6 +80,18 @@ test("rejects a legacy service-role JWT but permits a legacy anon JWT", () => {
   assert.deepEqual(checkStoreBuild(input), []);
 });
 
+test("allows the RevenueCat public Google key but never a secret key, without echoing it", () => {
+  const input = fixture();
+  input.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY = "goog_PublicFixtureKey123";
+  assert.deepEqual(checkStoreBuild(input), []);
+  for (const key of ["sk_secret-do-not-log", "appl_iosKey", "goog_bad key"]) {
+    input.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY = key;
+    const issues = checkStoreBuild(input);
+    assert.ok(issues.some((issue) => issue.includes("REVENUECAT")));
+    assert.ok(!JSON.stringify(issues).includes(key));
+  }
+});
+
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
 test("Vercel web exports use the same origin while native production keeps its API URL", () => {

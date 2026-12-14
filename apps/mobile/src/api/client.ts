@@ -113,6 +113,8 @@ export interface BillingStatus {
   checkoutAvailable: boolean;
   provider?: string;
   message: string;
+  entitled: boolean;
+  currentPeriodEnd?: string;
 }
 
 export interface CalAiApiClient {
@@ -417,13 +419,17 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         checkout_available: boolean;
         provider?: string | null;
         message: string;
+        entitled?: boolean;
+        current_period_end?: string | null;
       }>("/v1/billing/status");
       return {
         plan: response.plan,
         status: response.status,
         checkoutAvailable: response.checkout_available,
         provider: response.provider ?? undefined,
-        message: response.message
+        message: response.message,
+        entitled: response.entitled === true,
+        currentPeriodEnd: response.current_period_end ?? undefined
       };
     },
     async deleteProfile(profileId) {

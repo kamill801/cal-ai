@@ -28,6 +28,8 @@ export function checkStoreBuild({ app, pkg, env }) {
   if (env.EXPO_PUBLIC_AUTH_PROVIDER !== "supabase") issues.push("EXPO_PUBLIC_AUTH_PROVIDER must be supabase for store builds.");
   if (!isHttpsOrigin(env.EXPO_PUBLIC_SUPABASE_URL)) issues.push("EXPO_PUBLIC_SUPABASE_URL must be an HTTPS origin.");
   if (!env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() || isServerKey(env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY)) issues.push("EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY must contain a client publishable/anon key, never a server secret.");
+  const revenueCatKey = env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY?.trim();
+  if (revenueCatKey && !/^goog_[A-Za-z0-9]+$/.test(revenueCatKey)) issues.push("EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY must be the public Google SDK key (goog_...), never a RevenueCat secret key.");
   if (!config.owner?.trim()) issues.push("expo.owner must identify the approved EAS owner.");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(config.extra?.eas?.projectId ?? "")) issues.push("expo.extra.eas.projectId must identify the linked EAS project.");
   if (config.android?.package !== "com.trustfirstnutrition.app") issues.push("expo.android.package must match the existing intended Play identity; review before changing it.");

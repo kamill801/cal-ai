@@ -19,6 +19,7 @@ from app.services.analytics_repository import (
 from app.services.auth import AuthenticatedUser
 from app.services.coach_repository import get_coach_repository
 from app.services.persistence import PersistenceError
+from app.services.revenuecat import revenuecat_configured
 
 
 router = APIRouter(prefix="/v1/analytics", tags=["analytics"])
@@ -82,26 +83,26 @@ def record_analytics_heartbeat(
 @billing_router.get("/status", response_model=BillingStatusResponse)
 def billing_status(request: Request) -> BillingStatusResponse:
     try:
-        plan, status = get_analytics_repository().billing_status(
+        plan, status, period_end, entitled = get_analytics_repository().billing_snapshot(
             getattr(request.state, "user_id", None)
         )
     except PersistenceError as exc:
         raise HTTPException(status_code=503, detail="billing_unavailable") from exc
     provider = (os.environ.get("PAYMENT_PROVIDER") or "").strip().lower() or None
-    groble_configured = provider == "groble" and bool(
-        (os.environ.get("GROBLE_PRODUCT_ID") or "").strip()
-        and (os.environ.get("GROBLE_WEBHOOK_SECRET") or "").strip()
-    )
-    # The checkout stays closed until the signed order and webhook endpoints exist.
-    checkout_available = False
+    # Store checkout opens only when the server can receive RevenueCat webhooks.
+    checkout_available = revenuecat_configured()
+    if entitled:
+        message = "Pro를 이용하고 있어요. 구독 관리와 해지는 Google Play에서 할 수 있어요."
+    elif checkout_available:
+        message = "Google Play 결제로 Pro를 시작할 수 있어요."
+    else:
+        message = "베타 기간에는 무료로 이용할 수 있어요. 결제 연결 후 Pro를 열 예정이에요."
     return BillingStatusResponse(
         plan=plan,
         status=status,
         checkout_available=checkout_available,
         provider=provider,
-        message=(
-            "Groble 설정은 확인됐고, 안전한 결제·웹훅 연결을 준비 중이에요."
-            if groble_configured
-            else "베타 기간에는 무료로 이용할 수 있어요. 결제 연결 후 Pro를 열 예정이에요."
-        ),
+        message=message,
+        entitled=entitled,
+        current_period_end=period_end,
     )

@@ -46,6 +46,7 @@ from app.recruitment_routes import router as recruitment_router
 from app.privacy_routes import consent_error, current_consent, router as privacy_router
 from app.account_routes import account_deletion_gate, router as account_router, worker_router as account_worker_router
 from app.analytics_routes import billing_router, router as analytics_router
+from app.billing_routes import webhook_router as billing_webhook_router
 from app.services.analysis_provider import (
     AnalysisProviderConfigurationError,
     AnalysisProviderDryRunError,
@@ -100,6 +101,7 @@ app = FastAPI(
 app.include_router(coach_router)
 app.include_router(analytics_router)
 app.include_router(billing_router)
+app.include_router(billing_webhook_router)
 app.include_router(admin_router)
 app.include_router(public_router)
 app.include_router(privacy_router)

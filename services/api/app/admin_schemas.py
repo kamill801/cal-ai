@@ -199,6 +199,8 @@ class BillingStatusResponse(BaseModel):
     checkout_available: bool
     provider: str | None = None
     message: str
+    entitled: bool = False
+    current_period_end: datetime | None = None
 
 
 AdminUserId = Annotated[str, Field(min_length=1, max_length=180)]
