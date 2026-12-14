@@ -47,7 +47,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/adaptive-foreground.png",
-        "backgroundColor": "#dcefe4"
+        "backgroundColor": "#e3ebcb"
       }
     },
     "web": {
