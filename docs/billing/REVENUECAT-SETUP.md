@@ -26,12 +26,21 @@
 - 앱은 가격을 코드에 적지 않고 Play가 알려 주는 가격을 그대로 보여 준다. 그래서 가격을 바꿀 때는 Play Console만 고치면 된다.
 - 1인당 예상 순수익: ₩5,900 ÷ 1.1(부가세) × 0.85(Play 수수료 15%) ≈ **월 ₩4,560**. RevenueCat 비용은 월 추적 매출 $2,500을 넘기 전까지 없다. 사진 분석 비용(건당 약 15~35원)은 따로 빠진다.
 
+## 무료 범위 (2026-12-16 결정)
+
+- 무료 사용자는 **사진 분석을 하루 2회**까지 쓸 수 있다. Pro는 제한이 없다.
+- 하루는 한국 시간 0시에 바뀐다. 실패한 분석은 횟수에 넣지 않는다.
+- 서버가 횟수를 센다(`analysis_jobs`의 그날 기록). 3번째 요청은 `429 daily_analysis_limit_reached`로 막고, 앱은 안내 문구와 "Pro 알아보기" 버튼을 보여 준다. 플랜 화면에는 오늘 남은 횟수가 나온다.
+- 제한은 **결제가 열려 있을 때만** 걸린다(`PAYMENT_PROVIDER=revenuecat`과 웹훅 비밀값이 모두 설정된 때). 결제를 열기 전의 베타 사용자는 Pro로 올릴 방법이 없으므로 막지 않는다.
+- 횟수는 서버 설정 `FREE_DAILY_PHOTO_ANALYSES`로 바꿀 수 있다(기본 2).
+
 ## 설정값
 
 | 위치 | 이름 | 값 |
 |---|---|---|
 | 서버 (Vercel) | `PAYMENT_PROVIDER` | `revenuecat`. 아래 모든 준비가 끝난 뒤에만 설정한다. 설정하는 순간 결제가 열린다. |
 | 서버 (Vercel) | `REVENUECAT_WEBHOOK_SECRET` | 직접 만든 긴 무작위 문자열 |
+| 서버 (Vercel) | `FREE_DAILY_PHOTO_ANALYSES` | 선택. 무료 하루 사진 분석 횟수. 비워 두면 2. |
 | 서버 (Vercel) | `REVENUECAT_ACCEPT_SANDBOX` | 기본값은 `false`. 라이선스 테스터 결제를 검증할 때만 잠깐 `true`로 둔다. |
 | 앱 (EAS env) | `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` | RevenueCat의 **공개** Google 키(`goog_...`). 비밀 키(`sk_...`)는 스토어 빌드 점검에서 막힌다. |
 
@@ -68,7 +77,7 @@ RevenueCat 웹훅의 Authorization 헤더 값은 `Bearer <REVENUECAT_WEBHOOK_SEC
 
 ## 아직 하지 않은 것
 
-- 무료 범위와 Pro 기능 제한(예: 무료 분석 횟수 제한) 결정과 구현. 가격(월 ₩5,900)은 정했다.
+- 가격(월 ₩5,900)과 무료 범위(하루 사진 분석 2회)는 정했고 구현했다. 그 밖의 Pro 전용 기능은 아직 없다.
 - 실제 Play 상품 생성, RevenueCat 계정 생성, 운영 설정 변경
 - 실제 기기에서의 결제 시험
 - 이 브랜치의 `main` 머지. 머지하면 Vercel 운영 배포가 자동으로 일어나므로 먼저 승인을 받아야 한다.

@@ -115,6 +115,9 @@ export interface BillingStatus {
   message: string;
   entitled: boolean;
   currentPeriodEnd?: string;
+  /** Free photo analyses per Korean day; undefined when not limited (Pro, or checkout not open). */
+  dailyAnalysisLimit?: number;
+  dailyAnalysesUsed: number;
 }
 
 export interface CalAiApiClient {
@@ -421,6 +424,8 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         message: string;
         entitled?: boolean;
         current_period_end?: string | null;
+        daily_analysis_limit?: number | null;
+        daily_analyses_used?: number;
       }>("/v1/billing/status");
       return {
         plan: response.plan,
@@ -429,7 +434,9 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         provider: response.provider ?? undefined,
         message: response.message,
         entitled: response.entitled === true,
-        currentPeriodEnd: response.current_period_end ?? undefined
+        currentPeriodEnd: response.current_period_end ?? undefined,
+        dailyAnalysisLimit: typeof response.daily_analysis_limit === "number" ? response.daily_analysis_limit : undefined,
+        dailyAnalysesUsed: typeof response.daily_analyses_used === "number" ? response.daily_analyses_used : 0
       };
     },
     async deleteProfile(profileId) {

@@ -8,6 +8,7 @@ import { FlowStatusCard } from "../components/FlowStatusCard";
 import { MealPhotoFrame } from "../components/MealPhotoFrame";
 import { TrustBuddy } from "../components/TrustBuddy";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
+import { DAILY_ANALYSIS_LIMIT_CODE } from "../flow/scanToSaveErrors";
 import { scanPhotoSource } from "../mockData";
 import { colors, radii, shadows, spacing, typography } from "../theme";
 
@@ -18,7 +19,8 @@ export function AnalyzeEvidenceScreen({
   error,
   onClarify,
   onRetry,
-  onCancel
+  onCancel,
+  onOpenPlan
 }: {
   analysis?: AnalysisResult;
   photoSource?: ImageSourcePropType;
@@ -27,6 +29,7 @@ export function AnalyzeEvidenceScreen({
   onClarify: () => void;
   onRetry: () => void;
   onCancel: () => void;
+  onOpenPlan?: () => void;
 }) {
   const isLoading = status === "loading";
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -86,6 +89,11 @@ export function AnalyzeEvidenceScreen({
 
       {isLoading ? <FlowStatusCard title={loadingCopy.title} message={loadingCopy.message} /> : null}
       {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
+      {error?.code === DAILY_ANALYSIS_LIMIT_CODE && onOpenPlan ? (
+        <TouchableOpacity activeOpacity={0.84} style={styles.planButton} onPress={onOpenPlan} accessibilityRole="button">
+          <Text style={styles.planButtonText}>Pro 알아보기</Text>
+        </TouchableOpacity>
+      ) : null}
 
       {analysis ? (
         <View style={styles.panel}>
@@ -280,6 +288,20 @@ const styles = StyleSheet.create({
   primaryButtonText: {
     color: colors.surface,
     textAlign: "center",
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: "800"
+  },
+  planButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 52,
+    borderRadius: radii.control,
+    backgroundColor: colors.leaf,
+    paddingHorizontal: spacing.lg
+  },
+  planButtonText: {
+    color: colors.surface,
     fontSize: 16,
     lineHeight: 21,
     fontWeight: "800"

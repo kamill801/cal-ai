@@ -201,6 +201,9 @@ class BillingStatusResponse(BaseModel):
     message: str
     entitled: bool = False
     current_period_end: datetime | None = None
+    # Free-plan photo analyses per Korean day; None means not limited (Pro, or checkout not open).
+    daily_analysis_limit: int | None = None
+    daily_analyses_used: int = 0
 
 
 AdminUserId = Annotated[str, Field(min_length=1, max_length=180)]

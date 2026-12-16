@@ -57,6 +57,7 @@ from app.services.analysis_provider import (
 )
 from app.services.analysis_results import apply_manual_nutrition_override, apply_persisted_clarification, save_persisted_meal
 from app.services.analytics_repository import get_analytics_repository
+from app.services.analysis_quota import LIMIT_REACHED_CODE, analysis_quota, limit_reached_message, quota_enforced
 from app.services.account_deletion import AccountDeletionError, run_account_deletion_jobs
 from app.services.image_uploads import ImageUploadError, complete_presigned_image_upload, create_mock_image_upload, create_presigned_image_upload, resolve_analysis_image_reference, resolve_image_reference
 from app.services.image_retention import cleanup_expired_image_uploads
@@ -550,6 +551,17 @@ def create_analysis_job(
                     message="프로필을 찾을 수 없어요.",
                     retryable=False,
                     kind="not_found",
+                )
+        if owner_id and quota_enforced():
+            _, _, _, entitled = get_analytics_repository().billing_snapshot(owner_id)
+            quota = analysis_quota(owner_id=owner_id, entitled=entitled, repository=repository)
+            if quota.exhausted:
+                raise api_error(
+                    status_code=429,
+                    code=LIMIT_REACHED_CODE,
+                    message=limit_reached_message(quota.limit or 0),
+                    retryable=False,
+                    kind="validation",
                 )
         stored_image_reference = resolve_image_reference(
             payload.image_upload_id,

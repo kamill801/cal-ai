@@ -19,6 +19,8 @@ from app.services.analytics_repository import (
 from app.services.auth import AuthenticatedUser
 from app.services.coach_repository import get_coach_repository
 from app.services.persistence import PersistenceError
+from app.services.analysis_quota import analysis_quota, quota_enforced
+from app.services.persistence import get_persistence_repository
 from app.services.revenuecat import revenuecat_configured
 
 
@@ -82,9 +84,12 @@ def record_analytics_heartbeat(
 
 @billing_router.get("/status", response_model=BillingStatusResponse)
 def billing_status(request: Request) -> BillingStatusResponse:
+    user_id = getattr(request.state, "user_id", None)
     try:
-        plan, status, period_end, entitled = get_analytics_repository().billing_snapshot(
-            getattr(request.state, "user_id", None)
+        plan, status, period_end, entitled = get_analytics_repository().billing_snapshot(user_id)
+        limited = bool(user_id) and not entitled and quota_enforced()
+        quota = analysis_quota(
+            owner_id=user_id, entitled=entitled, repository=get_persistence_repository() if limited else None
         )
     except PersistenceError as exc:
         raise HTTPException(status_code=503, detail="billing_unavailable") from exc
@@ -105,4 +110,6 @@ def billing_status(request: Request) -> BillingStatusResponse:
         message=message,
         entitled=entitled,
         current_period_end=period_end,
+        daily_analysis_limit=quota.limit,
+        daily_analyses_used=quota.used,
     )

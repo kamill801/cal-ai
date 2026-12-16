@@ -262,6 +262,8 @@ def test_billing_status_is_safe_before_groble_configuration(monkeypatch) -> None
         "message": "베타 기간에는 무료로 이용할 수 있어요. 결제 연결 후 Pro를 열 예정이에요.",
         "entitled": False,
         "current_period_end": None,
+        "daily_analysis_limit": None,
+        "daily_analyses_used": 0,
     }
 
 

@@ -1201,6 +1201,8 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           error={billingError}
           notice={purchaseNotice}
           statusMessage={billingStatus?.message}
+          dailyAnalysisLimit={billingStatus?.dailyAnalysisLimit}
+          dailyAnalysesUsed={billingStatus?.dailyAnalysesUsed}
           onPurchase={(packageId) => void startProPurchase(packageId)}
           onRestore={purchaseUserId && storePurchasesSupported() ? () => void restoreProPurchase() : undefined}
         />
@@ -1252,6 +1254,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           onClarify={() => dispatch({ type: "OPEN_CLARIFICATION" })}
           onRetry={() => dispatch({ type: "RETRY_LAST" })}
           onCancel={() => dispatch({ type: "RETURN_DASHBOARD" })}
+          onOpenPlan={() => {
+            dispatch({ type: "RETURN_DASHBOARD" });
+            setAppScreen("plan");
+          }}
         />
       ) : null}
       {state.screen === "clarifying" && state.analysis ? (

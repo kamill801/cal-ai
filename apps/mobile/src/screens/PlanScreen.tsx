@@ -1,4 +1,5 @@
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { dailyAnalysisUsageTitle } from "../billing/analysisQuota";
 import type { ProPackage } from "../billing/purchases";
 import { CoachCard } from "../components/CoachCard";
 import { TrustBuddy } from "../components/TrustBuddy";
@@ -18,7 +19,9 @@ export function PlanScreen({
   busy = false,
   error,
   notice,
-  statusMessage
+  statusMessage,
+  dailyAnalysisLimit,
+  dailyAnalysesUsed = 0
 }: {
   readonly onBack: () => void;
   readonly onPurchase: (packageId: string) => void;
@@ -32,6 +35,8 @@ export function PlanScreen({
   readonly error?: string;
   readonly notice?: string;
   readonly statusMessage?: string;
+  readonly dailyAnalysisLimit?: number;
+  readonly dailyAnalysesUsed?: number;
 }) {
   const storeOpen = configured && packages.length > 0 && !entitled;
   const checkoutMessage = statusMessage ?? "현재 앱은 무료 베타 상태예요. 실제 결제 연결이 끝나기 전까지는 체크아웃을 시작하지 않아요.";
@@ -69,6 +74,15 @@ export function PlanScreen({
           <PlanFeature title="우선 개선 제안" description="기록이 적은 날에도 가장 영향 큰 한 가지를 먼저 골라줘요." />
         </View>
       </CoachCard>
+
+      {!entitled && dailyAnalysisLimit !== undefined ? (
+        <View style={styles.checkoutPanel} accessibilityLabel="오늘 무료 사진 분석 사용량">
+          <Text style={styles.checkoutTitle}>{dailyAnalysisUsageTitle(dailyAnalysisLimit, dailyAnalysesUsed)}</Text>
+          <Text style={styles.checkoutMessage}>
+            무료로는 하루 {dailyAnalysisLimit}회까지 사진을 분석할 수 있고, 매일 0시에 다시 채워져요. Pro는 횟수 제한 없이 분석할 수 있어요.
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.checkoutPanel}>
         {entitled ? (
