@@ -1,3 +1,4 @@
+import * as AppleAuthentication from "expo-apple-authentication";
 import { ChevronDown, ChevronUp, Eye, EyeOff } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
@@ -12,10 +13,12 @@ interface LoginScreenProps {
   readonly loading: boolean;
   readonly error?: string;
   readonly onKakaoLogin: () => void;
+  /** Present only where Sign in with Apple is available (iOS). */
+  readonly onAppleLogin?: () => void;
   readonly onEmailLogin: (email: string, password: string) => Promise<void>;
 }
 
-export function LoginScreen({ configured, loading, error, onKakaoLogin, onEmailLogin }: LoginScreenProps) {
+export function LoginScreen({ configured, loading, error, onKakaoLogin, onAppleLogin, onEmailLogin }: LoginScreenProps) {
   const [emailOpen, setEmailOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -53,6 +56,17 @@ export function LoginScreen({ configured, loading, error, onKakaoLogin, onEmailL
         <TouchableOpacity style={[styles.kakaoButton, disabled && styles.disabled]} disabled={disabled} onPress={onKakaoLogin} accessibilityRole="button" accessibilityState={{ disabled, busy: loading }}>
           {loading ? <ActivityIndicator color="#191919" /> : <Text style={styles.kakaoText}>카카오로 시작하기</Text>}
         </TouchableOpacity>
+        {onAppleLogin ? (
+          <View style={[styles.appleButtonWrap, disabled && styles.disabled]} pointerEvents={disabled ? "none" : "auto"}>
+            <AppleAuthentication.AppleAuthenticationButton
+              buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+              buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+              cornerRadius={radii.control}
+              style={styles.appleButton}
+              onPress={onAppleLogin}
+            />
+          </View>
+        ) : null}
         <TouchableOpacity style={styles.emailToggle} onPress={() => setEmailOpen(!emailOpen)} disabled={loading} accessibilityRole="button" accessibilityState={{ expanded: emailOpen, disabled: loading }}>
           <Text style={styles.emailToggleText}>이메일로 로그인</Text>
           {emailOpen ? <ChevronUp color={colors.body} size={18} /> : <ChevronDown color={colors.body} size={18} />}
@@ -102,6 +116,8 @@ const styles = StyleSheet.create({
   panel: { gap: spacing.sm },
   kakaoButton: { minHeight: 56, alignItems: "center", justifyContent: "center", borderRadius: radii.control, backgroundColor: "#FEE500", padding: spacing.sm, ...shadows.card },
   kakaoText: { color: "#191919", fontSize: 16, lineHeight: 22, fontWeight: "800" },
+  appleButtonWrap: { ...shadows.card },
+  appleButton: { width: "100%", height: 56 },
   emailToggle: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
   emailToggleText: { color: colors.body, ...typography.bodyStrong },
   emailFields: { gap: spacing.sm },

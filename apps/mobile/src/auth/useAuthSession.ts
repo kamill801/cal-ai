@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { createSupabaseAuthClient, isSupabaseAuthEnabled } from "./supabase";
 import { signInWithPassword } from "./passwordLogin";
+import { isAppleLoginAvailable, signInWithApple } from "./appleLogin";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -15,7 +16,9 @@ export interface AuthSessionState {
   loading: boolean;
   session?: Session;
   error?: string;
+  appleAvailable: boolean;
   signInWithKakao(): Promise<void>;
+  signInWithApple(): Promise<void>;
   signInWithEmail(email: string, password: string): Promise<void>;
   signOut(): Promise<boolean>;
 }
@@ -27,6 +30,17 @@ export function useAuthSession(): AuthSessionState {
   const [ready, setReady] = useState(!enabled);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    void isAppleLoginAvailable().then((available) => {
+      if (mounted) setAppleAvailable(available);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!client) {
@@ -83,6 +97,22 @@ export function useAuthSession(): AuthSessionState {
     loading,
     session,
     error,
+    appleAvailable,
+    async signInWithApple() {
+      if (!client) {
+        setError("Apple 로그인 환경 설정이 아직 완료되지 않았어요.");
+        return;
+      }
+      setLoading(true);
+      setError(undefined);
+      try {
+        await signInWithApple(client);
+      } catch {
+        setError("Apple 로그인을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      } finally {
+        setLoading(false);
+      }
+    },
     async signInWithKakao() {
       if (!client) {
         setError("카카오 로그인 환경 설정이 아직 완료되지 않았어요.");

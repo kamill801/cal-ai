@@ -129,6 +129,8 @@ function loginHarness(input = {}) {
     "react-native": { ...Object.fromEntries(["ActivityIndicator", "KeyboardAvoidingView", "ScrollView", "Text", "TextInput", "TouchableOpacity", "View"].map((name) => [name, name])),
       Platform: { OS: "ios" }, StyleSheet: { create: (styles) => styles } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0 }) },
+    "expo-apple-authentication": { AppleAuthenticationButton: "AppleAuthenticationButton",
+      AppleAuthenticationButtonType: { CONTINUE: 1 }, AppleAuthenticationButtonStyle: { BLACK: 2 } },
     "lucide-react-native": { ChevronDown: "ChevronDown", ChevronUp: "ChevronUp", Eye: "Eye", EyeOff: "EyeOff" },
     "../components/TrustBuddy": { TrustBuddy: "TrustBuddy" },
     "../components/useAndroidKeyboardReveal": { useAndroidKeyboardReveal: () => ({ scrollProps: {}, focusSection() {} }) },
@@ -148,7 +150,9 @@ function loginHarness(input = {}) {
   const field = (label) => find((node) => node.type === "TextInput" && node.props.accessibilityLabel === label);
   const button = (label) => find((node) => node.type === "TouchableOpacity" && node.children.some((child) => child?.type === "Text" && child.children.includes(label)));
   const action = (label) => find((node) => node.type === "TouchableOpacity" && node.props.accessibilityLabel === label);
-  return { props, calls, field, button, action };
+  const apple = () => find((node) => node.type === "AppleAuthenticationButton");
+  const appleWrap = () => find((node) => node.type === "View" && node.children.some((child) => child?.type === "AppleAuthenticationButton"));
+  return { props, calls, field, button, action, apple, appleWrap };
 }
 
 test("login branding preserves Kakao, email, password visibility and password clearing", async () => {
@@ -182,5 +186,18 @@ test("login remains blocked while unconfigured or busy", () => {
     assert.equal(h.field("비밀번호").props.editable, false);
     h.field("비밀번호").props.onSubmitEditing();
     assert.equal(h.calls.length, 0);
+  }
+});
+
+test("Sign in with Apple appears only where the app offers it and follows the busy state", () => {
+  assert.equal(loginHarness().apple(), undefined);
+  const h = loginHarness({ onAppleLogin: () => h.calls.push("apple") });
+  assert.equal(h.apple().props.buttonType, 1);
+  h.apple().props.onPress();
+  assert.deepEqual(h.calls, ["apple"]);
+  assert.equal(h.appleWrap().props.pointerEvents, "auto");
+  for (const pending of [{ configured: false, loading: false }, { configured: true, loading: true }]) {
+    Object.assign(h.props, pending);
+    assert.equal(h.appleWrap().props.pointerEvents, "none");
   }
 });

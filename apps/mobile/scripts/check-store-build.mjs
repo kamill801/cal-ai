@@ -21,7 +21,7 @@ function isServerKey(value) {
   }
 }
 
-export function checkStoreBuild({ app, pkg, env }) {
+export function checkStoreBuild({ app, pkg, env, platform = "android" }) {
   const issues = [];
   const config = app.expo ?? {};
   if (!isHttpsOrigin(env.EXPO_PUBLIC_API_BASE_URL)) issues.push("EXPO_PUBLIC_API_BASE_URL must be an HTTPS API origin without credentials or query parameters.");
@@ -39,20 +39,35 @@ export function checkStoreBuild({ app, pkg, env }) {
   // SDK 54 is the first Expo baseline targeting API 36. The final AAB still needs inspection.
   const sdk = Number(/^(?:[~^])?(\d+)\./.exec(pkg.dependencies?.expo ?? "")?.[1]);
   if (!Number.isInteger(sdk) || sdk < 54) issues.push("Use an API 36-capable Expo baseline (SDK 54 or newer), then inspect the final AAB target SDK and native compatibility.");
+  if (platform === "ios") issues.push(...checkIosConfig(config));
+  return issues;
+}
+
+function checkIosConfig(config) {
+  const issues = [];
+  const ios = config.ios ?? {};
+  if (ios.bundleIdentifier !== "com.trustfirstnutrition.app") issues.push("expo.ios.bundleIdentifier must match the App Store app (com.trustfirstnutrition.app); review before changing it.");
+  if (!/^[1-9]\d*$/.test(ios.buildNumber ?? "")) issues.push("expo.ios.buildNumber must be a positive integer string with the current local version source.");
+  // Kakao is a third-party login, so App Store guideline 4.8 needs Sign in with Apple next to it.
+  const plugins = (config.plugins ?? []).map((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin));
+  if (ios.usesAppleSignIn !== true || !plugins.includes("expo-apple-authentication")) issues.push("Sign in with Apple must stay enabled for iOS (expo.ios.usesAppleSignIn and the expo-apple-authentication plugin).");
+  if (ios.config?.usesNonExemptEncryption !== false) issues.push("expo.ios.config.usesNonExemptEncryption must be declared (false: the app only uses standard HTTPS).");
   return issues;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const manual = process.argv.includes("--check");
-  const androidStoreBuild = process.env.EAS_BUILD_PROFILE === "production" && process.env.EAS_BUILD_PLATFORM !== "ios";
-  if (manual || androidStoreBuild) {
+  const storeBuild = process.env.EAS_BUILD_PROFILE === "production";
+  const platforms = manual ? ["android", "ios"] : [process.env.EAS_BUILD_PLATFORM === "ios" ? "ios" : "android"];
+  if (manual || storeBuild) {
     const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
     const readJson = (name) => JSON.parse(readFileSync(join(appRoot, name), "utf8"));
     try {
-      const issues = checkStoreBuild({ app: readJson("app.json"), pkg: readJson("package.json"), env: { ...readJson("eas.json").build.production.env, ...process.env } });
+      const input = { app: readJson("app.json"), pkg: readJson("package.json"), env: { ...readJson("eas.json").build.production.env, ...process.env } };
+      const issues = [...new Set(platforms.flatMap((platform) => checkStoreBuild({ ...input, platform })))];
       for (const issue of issues) process.stderr.write(`Store build blocked: ${issue}\n`);
       if (issues.length) process.exitCode = 1;
-      else process.stdout.write("Store configuration preflight passed. Signing, final AAB, policy and device verification are still required.\n");
+      else process.stdout.write("Store configuration preflight passed. Signing, the final binary, policy and device verification are still required.\n");
     } catch {
       process.stderr.write("Store build blocked: unable to read the app/package/EAS JSON configuration.\n");
       process.exitCode = 1;

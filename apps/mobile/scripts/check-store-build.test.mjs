@@ -202,7 +202,7 @@ test("pins the installed Expo baseline and aligns root React overrides", () => {
   }
 });
 
-test("EAS hook blocks Android production without reading local credentials", () => {
+test("EAS hook blocks Android and iOS production without reading local credentials", () => {
   const env = { PATH: process.env.PATH, EAS_BUILD_PLATFORM: "android", EAS_BUILD_PROFILE: "production" };
   const run = (extra) => spawnSync(process.execPath, [new URL("./check-store-build.mjs", import.meta.url).pathname], { env: { ...env, ...extra }, encoding: "utf8" });
   const android = run({});
@@ -210,7 +210,10 @@ test("EAS hook blocks Android production without reading local credentials", () 
   for (const name of ["EXPO_PUBLIC_AUTH_PROVIDER", "EXPO_PUBLIC_SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY"]) {
     assert.ok(android.stderr.includes(name));
   }
-  for (const extra of [{ EAS_BUILD_PROFILE: "preview" }, { EAS_BUILD_PLATFORM: "ios" }]) {
+  const ios = run({ EAS_BUILD_PLATFORM: "ios" });
+  assert.equal(ios.status, 1);
+  assert.ok(ios.stderr.includes("EXPO_PUBLIC_SUPABASE_URL"));
+  for (const extra of [{ EAS_BUILD_PROFILE: "preview" }, { EAS_BUILD_PROFILE: "preview", EAS_BUILD_PLATFORM: "ios" }]) {
     const skipped = run(extra);
     assert.equal(skipped.status, 0);
     assert.equal(skipped.stdout + skipped.stderr, "");
@@ -231,4 +234,42 @@ test("gallery opens the SDK system picker without requesting broad library permi
   inspect(picker.body);
   assert.equal(awaited[0], "ImagePicker.launchImageLibraryAsync");
   assert.ok(!awaited.includes("ImagePicker.requestMediaLibraryPermissionsAsync"));
+});
+
+function iosFixture() {
+  const input = fixture();
+  input.platform = "ios";
+  input.app.expo.plugins = ["expo-apple-authentication"];
+  input.app.expo.ios = { bundleIdentifier: "com.trustfirstnutrition.app", buildNumber: "1", usesAppleSignIn: true, config: { usesNonExemptEncryption: false } };
+  return input;
+}
+
+test("accepts a complete iOS store configuration", () => {
+  assert.deepEqual(checkStoreBuild(iosFixture()), []);
+});
+
+test("iOS store builds keep Sign in with Apple next to Kakao login", () => {
+  const noFlag = iosFixture();
+  noFlag.app.expo.ios.usesAppleSignIn = false;
+  assert.ok(checkStoreBuild(noFlag).some((issue) => issue.includes("Sign in with Apple")));
+  const noPlugin = iosFixture();
+  noPlugin.app.expo.plugins = [];
+  assert.ok(checkStoreBuild(noPlugin).some((issue) => issue.includes("Sign in with Apple")));
+});
+
+test("iOS store builds need the App Store identity, build number and encryption answer", () => {
+  for (const [key, value, fragment] of [["bundleIdentifier", "com.example.other", "bundleIdentifier"], ["buildNumber", "0", "buildNumber"], ["config", {}, "usesNonExemptEncryption"]]) {
+    const input = iosFixture();
+    input.app.expo.ios[key] = value;
+    assert.ok(checkStoreBuild(input).some((issue) => issue.includes(fragment)), key);
+  }
+});
+
+test("the real app config passes the iOS store checks", () => {
+  const app = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+  const input = iosFixture();
+  input.app = app;
+  assert.deepEqual(checkStoreBuild(input), []);
+  assert.equal(app.expo.ios.bundleIdentifier, app.expo.android.package);
+  assert.ok(app.expo.plugins.includes("./plugins/with-fmt-xcode26.cjs"), "Xcode 26.4+ fmt build fix is registered");
 });

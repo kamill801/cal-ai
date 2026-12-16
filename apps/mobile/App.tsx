@@ -1042,6 +1042,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           loading={auth.loading}
           error={auth.error}
           onKakaoLogin={() => void auth.signInWithKakao()}
+          onAppleLogin={auth.appleAvailable ? () => void auth.signInWithApple() : undefined}
           onEmailLogin={auth.signInWithEmail}
         />
       </SafeAreaView>
