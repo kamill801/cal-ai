@@ -28,7 +28,7 @@
     "android": {
       "allowBackup": false,
       "package": "com.trustfirstnutrition.app",
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": [
         "CAMERA"
       ],
