@@ -32,6 +32,15 @@ export function revenueCatApiKey(): string | undefined {
   return key && key.startsWith("goog_") ? key : undefined;
 }
 
+/**
+ * The plan screen and every Pro mention are shown only where Pro can be bought.
+ * The first iOS release ships free, before an App Store subscription exists
+ * (App Store guidelines do not allow pointing iOS users to another way to pay).
+ */
+export function proPlanOffered(): boolean {
+  return Platform.OS !== "ios";
+}
+
 export function storePurchasesSupported(): boolean {
   return Platform.OS === "android" && revenueCatApiKey() !== undefined;
 }

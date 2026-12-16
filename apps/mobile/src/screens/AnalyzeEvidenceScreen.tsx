@@ -88,7 +88,7 @@ export function AnalyzeEvidenceScreen({
       )}
 
       {isLoading ? <FlowStatusCard title={loadingCopy.title} message={loadingCopy.message} /> : null}
-      {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
+      {error ? <FlowStatusCard error={withoutProMention(error, Boolean(onOpenPlan))} onRetry={onRetry} /> : null}
       {error?.code === DAILY_ANALYSIS_LIMIT_CODE && onOpenPlan ? (
         <TouchableOpacity activeOpacity={0.84} style={styles.planButton} onPress={onOpenPlan} accessibilityRole="button">
           <Text style={styles.planButtonText}>Pro 알아보기</Text>
@@ -123,6 +123,12 @@ export function AnalyzeEvidenceScreen({
       ) : null}
     </ScrollView>
   );
+}
+
+// Where Pro is not offered, the daily-limit notice must not point to an upgrade.
+function withoutProMention(error: FlowError, proOffered: boolean): FlowError {
+  if (proOffered || error.code !== DAILY_ANALYSIS_LIMIT_CODE) return error;
+  return { ...error, message: "오늘 무료 사진 분석을 모두 썼어요. 내일 0시부터 다시 분석할 수 있어요." };
 }
 
 function analysisLoadingCopy(elapsedSeconds: number): { title: string; message: string } {

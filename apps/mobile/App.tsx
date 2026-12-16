@@ -8,7 +8,7 @@ import { createAnalyticsEventClient, createForegroundHeartbeat, type AnalyticsEv
 import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession";
 import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
-import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
+import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
@@ -1219,7 +1219,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
             void startScanFromLibrary();
           }}
           onOpenSafety={() => setAppScreen("safety")}
-          onOpenPlan={() => setAppScreen("plan")}
+          onOpenPlan={proPlanOffered() ? () => setAppScreen("plan") : undefined}
           status={coachStatus}
           error={coachError}
           onRepeatMeal={(mealLogId) => void repeatMeal(mealLogId)}
@@ -1255,10 +1255,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           onClarify={() => dispatch({ type: "OPEN_CLARIFICATION" })}
           onRetry={() => dispatch({ type: "RETRY_LAST" })}
           onCancel={() => dispatch({ type: "RETURN_DASHBOARD" })}
-          onOpenPlan={() => {
+          onOpenPlan={proPlanOffered() ? () => {
             dispatch({ type: "RETURN_DASHBOARD" });
             setAppScreen("plan");
-          }}
+          } : undefined}
         />
       ) : null}
       {state.screen === "clarifying" && state.analysis ? (

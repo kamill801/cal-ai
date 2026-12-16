@@ -2,7 +2,8 @@ import type { PurchasesPackage } from "react-native-purchases";
 import { ApiClientError, createCalAiApiClient } from "../api";
 import { dailyAnalysisUsageTitle } from "../billing/analysisQuota";
 import { DAILY_ANALYSIS_LIMIT_CODE, titleForApiError } from "../flow/scanToSaveErrors";
-import { periodLabel, purchaseProPackage, revenueCatApiKey, storePurchasesSupported, toProPackage } from "../billing/purchases";
+import { Platform } from "react-native";
+import { periodLabel, proPlanOffered, purchaseProPackage, revenueCatApiKey, storePurchasesSupported, toProPackage } from "../billing/purchases";
 
 declare const process: {
   env: Record<string, string | undefined>;
@@ -49,7 +50,21 @@ async function runAnalysisQuotaApiSmoke(): Promise<void> {
   }
 }
 
+function runProOfferSmoke(): void {
+  const platform = Platform as { OS: string };
+  const previous = platform.OS;
+  try {
+    platform.OS = "ios";
+    assert(!proPlanOffered(), "first iOS release ships free without Pro");
+    platform.OS = "android";
+    assert(proPlanOffered(), "Android keeps the plan screen");
+  } finally {
+    platform.OS = previous;
+  }
+}
+
 export async function runBillingSmoke(): Promise<void> {
+  runProOfferSmoke();
   await runAnalysisQuotaApiSmoke();
   assert(dailyAnalysisUsageTitle(2, 0) === "오늘 무료 사진 분석 2회 남았어요", "fresh day shows the full allowance");
   assert(dailyAnalysisUsageTitle(2, 1) === "오늘 무료 사진 분석 1회 남았어요", "one analysis used");
