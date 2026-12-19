@@ -4,7 +4,7 @@
     "slug": "trust-first-nutrition",
     "owner": "arche-trustfirstnutrition",
     "scheme": "trustfirstnutrition",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "icon": "./assets/brand/app-icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -13,22 +13,72 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "식사와 신체 변화 사진을 촬영해 분석 및 기록에 사용할 수 있도록 카메라 접근 권한이 필요합니다.",
-          "photosPermission": "앨범에서 식사와 신체 변화 사진을 선택해 분석 및 기록에 사용할 수 있도록 사진 접근 권한이 필요합니다.",
+          "cameraPermission": "음식 사진을 촬영해 칼로리와 영양 성분을 분석하고 식사 기록에 저장하는 데 카메라를 사용합니다.",
+          "photosPermission": "선택한 음식 사진으로 칼로리와 영양 성분을 분석하고 식사 기록에 저장하는 데 사진 보관함을 사용합니다.",
           "microphonePermission": false
         }
       ],
       "expo-web-browser",
-      "expo-secure-store",
-      "./plugins/with-legacy-camera-storage.cjs"
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
+      "expo-apple-authentication",
+      "./plugins/with-legacy-camera-storage.cjs",
+      "./plugins/with-fmt-xcode26.cjs"
     ],
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "com.trustfirstnutrition.app",
+      "buildNumber": "1",
+      "usesAppleSignIn": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "ko",
+        "CFBundleAllowMixedLocalizations": true
+      },
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1",
+              "0A2A.1",
+              "3B52.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1",
+              "85F4.1"
+            ]
+          }
+        ]
+      }
     },
     "android": {
       "allowBackup": false,
       "package": "com.trustfirstnutrition.app",
-      "versionCode": 10,
+      "versionCode": 12,
       "permissions": [
         "CAMERA"
       ],
@@ -47,7 +97,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/adaptive-foreground.png",
-        "backgroundColor": "#dcefe4"
+        "backgroundColor": "#e3ebcb"
       }
     },
     "web": {

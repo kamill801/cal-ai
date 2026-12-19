@@ -8,7 +8,7 @@
 
 - 앱 이름: 말차 (영문 표기 Malcha. 2026-12-12 확정. Console의 앱 이름은 아직 Trust First Nutrition이며 직접 변경 필요)
 - 공개 운영자 표시: 아르케
-- 문의 이메일: areche.ai.kr@gmail.com
+- 문의 이메일: arche.ai.kr@gmail.com
 - 초기 대상: 만 18세 이상. 실제 나이 확인이나 신분 인증을 제공한다는 뜻은 아닙니다.
 - 개인정보 URL: https://cal-ai-api.vercel.app/privacy (11월 16일 Console 저장 후 새로고침 재조회)
 - 계정 삭제 URL 후보: https://cal-ai-api.vercel.app/account-deletion
@@ -59,7 +59,7 @@ URL 저장과 최종 정책·데이터 보안 설문 승인은 다릅니다. 개
 건강 상태에 관한 의학적 판단이나 조언이 필요하면 의사 등 의료 전문가와 상담하세요.
 만 18세 이상을 대상으로 합니다.
 
-문의: areche.ai.kr@gmail.com
+문의: arche.ai.kr@gmail.com
 
 ## 업로드 전 필수 대조
 

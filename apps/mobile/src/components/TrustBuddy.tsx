@@ -14,13 +14,13 @@ const MASCOT_SOURCES: Record<TrustBuddyPose, ImageSourcePropType> = {
 };
 
 const ACCESSIBILITY_LABELS: Record<TrustBuddyPose, string> = {
-  welcome: "첫 기록을 반갑게 맞이하는 콩비",
-  meal: "식사 기록을 응원하는 콩비",
-  analysis: "돋보기로 식사를 살펴보는 콩비",
-  workout: "운동을 응원하는 콩비",
-  progress: "기록의 변화를 살펴보는 콩비",
-  coach: "다음 행동을 함께 정리하는 콩비",
-  celebrate: "기록 저장을 축하하는 콩비"
+  welcome: "첫 기록을 반갑게 맞이하는 말차",
+  meal: "식사 기록을 응원하는 말차",
+  analysis: "돋보기로 식사를 살펴보는 말차",
+  workout: "운동을 응원하는 말차",
+  progress: "기록의 변화를 살펴보는 말차",
+  coach: "다음 행동을 함께 정리하는 말차",
+  celebrate: "기록 저장을 축하하는 말차"
 };
 
 export function TrustBuddy({ size = 82, pose = "meal" }: { readonly size?: number; readonly pose?: TrustBuddyPose }) {

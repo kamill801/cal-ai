@@ -75,7 +75,7 @@ export function ReviewResultScreen({
 
   return (
     <View style={styles.screen}>
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={styles.header}>
         <View style={styles.headerCopy}>
           <Text style={styles.title}>분석 결과</Text>

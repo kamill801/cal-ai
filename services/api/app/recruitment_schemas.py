@@ -18,7 +18,7 @@ class RecruitmentConfigResponse(BaseModel):
     play_test_url: str | None = None
     min_age: int = 18
     platform: Literal["android"] = "android"
-    support_email: str = "areche.ai.kr@gmail.com"
+    support_email: str = "arche.ai.kr@gmail.com"
 
 
 class RecruitmentApplication(BaseModel):

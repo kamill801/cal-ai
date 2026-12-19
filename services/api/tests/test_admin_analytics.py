@@ -260,6 +260,10 @@ def test_billing_status_is_safe_before_groble_configuration(monkeypatch) -> None
         "checkout_available": False,
         "provider": None,
         "message": "베타 기간에는 무료로 이용할 수 있어요. 결제 연결 후 Pro를 열 예정이에요.",
+        "entitled": False,
+        "current_period_end": None,
+        "daily_analysis_limit": None,
+        "daily_analyses_used": 0,
     }
 
 
@@ -273,7 +277,7 @@ def test_billing_does_not_claim_checkout_before_order_and_webhook_endpoints(monk
 
     assert response.status_code == 200
     assert response.json()["checkout_available"] is False
-    assert "준비 중" in response.json()["message"]
+    assert "결제 연결 후" in response.json()["message"]
 
 
 def test_ready_reports_admin_configuration_without_echoing_allowlist(monkeypatch) -> None:

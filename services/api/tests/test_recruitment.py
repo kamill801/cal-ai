@@ -73,7 +73,7 @@ def test_default_closed_config_and_post_do_not_touch_database(client, monkeypatc
     config = client.get("/recruitment/config")
     assert config.json() == {"accepting": False, "policy_version": POLICY_VERSION, "retention_days": 30,
                              "delivery": "play_invitation", "play_test_url": None, "min_age": 18, "platform": "android",
-                             "support_email": "areche.ai.kr@gmail.com"}
+                             "support_email": "arche.ai.kr@gmail.com"}
     assert_private(config)
     response = post(client)
     assert response.status_code == 503

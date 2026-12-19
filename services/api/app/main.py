@@ -44,8 +44,14 @@ from app.public_routes import router as public_router
 from app.landing_routes import WEB_DIRECTORY, router as landing_router
 from app.recruitment_routes import router as recruitment_router
 from app.privacy_routes import consent_error, current_consent, router as privacy_router
-from app.account_routes import account_deletion_gate, router as account_router, worker_router as account_worker_router
+from app.account_routes import (
+    account_deletion_gate,
+    apple_notification_router,
+    router as account_router,
+    worker_router as account_worker_router,
+)
 from app.analytics_routes import billing_router, router as analytics_router
+from app.billing_routes import webhook_router as billing_webhook_router
 from app.services.analysis_provider import (
     AnalysisProviderConfigurationError,
     AnalysisProviderDryRunError,
@@ -56,6 +62,7 @@ from app.services.analysis_provider import (
 )
 from app.services.analysis_results import apply_manual_nutrition_override, apply_persisted_clarification, save_persisted_meal
 from app.services.analytics_repository import get_analytics_repository
+from app.services.analysis_quota import LIMIT_REACHED_CODE, analysis_quota, limit_reached_message, quota_enforced
 from app.services.account_deletion import AccountDeletionError, run_account_deletion_jobs
 from app.services.image_uploads import ImageUploadError, complete_presigned_image_upload, create_mock_image_upload, create_presigned_image_upload, resolve_analysis_image_reference, resolve_image_reference
 from app.services.image_retention import cleanup_expired_image_uploads
@@ -100,11 +107,13 @@ app = FastAPI(
 app.include_router(coach_router)
 app.include_router(analytics_router)
 app.include_router(billing_router)
+app.include_router(billing_webhook_router)
 app.include_router(admin_router)
 app.include_router(public_router)
 app.include_router(privacy_router)
 app.include_router(account_router)
 app.include_router(account_worker_router)
+app.include_router(apple_notification_router)
 app.include_router(landing_router)
 app.include_router(recruitment_router)
 app.mount("/beta-assets", StaticFiles(directory=WEB_DIRECTORY / "assets"), name="beta-assets")
@@ -548,6 +557,17 @@ def create_analysis_job(
                     message="프로필을 찾을 수 없어요.",
                     retryable=False,
                     kind="not_found",
+                )
+        if owner_id and quota_enforced():
+            _, _, _, entitled = get_analytics_repository().billing_snapshot(owner_id)
+            quota = analysis_quota(owner_id=owner_id, entitled=entitled, repository=repository)
+            if quota.exhausted:
+                raise api_error(
+                    status_code=429,
+                    code=LIMIT_REACHED_CODE,
+                    message=limit_reached_message(quota.limit or 0),
+                    retryable=False,
+                    kind="validation",
                 )
         stored_image_reference = resolve_image_reference(
             payload.image_upload_id,

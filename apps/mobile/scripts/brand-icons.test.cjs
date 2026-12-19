@@ -47,6 +47,6 @@ test("Expo uses the checked launcher, adaptive and web assets", async () => {
   const { expo } = JSON.parse(await fs.readFile(path.join(appRoot, "app.json"), "utf8"));
   assert.equal(expo.icon, "./assets/brand/app-icon.png");
   assert.equal(expo.android.adaptiveIcon.foregroundImage, "./assets/brand/adaptive-foreground.png");
-  assert.equal(expo.android.adaptiveIcon.backgroundColor, "#dcefe4");
+  assert.equal(expo.android.adaptiveIcon.backgroundColor, "#e3ebcb");
   assert.equal(expo.web.favicon, "./assets/brand/favicon.png");
 });

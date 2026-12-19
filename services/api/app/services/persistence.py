@@ -176,6 +176,8 @@ class PersistenceRepository(Protocol):
 
     def sum_image_upload_bytes(self) -> int: ...
 
+    def count_owner_analysis_jobs_since(self, owner_id: str, since_iso: str) -> int: ...
+
     def check_ready(self) -> None: ...
 
     def list_expired_image_uploads(self, now_iso: str, *, limit: int = 100) -> list[ImageUploadRecord]: ...
@@ -1267,6 +1269,19 @@ class SQLitePersistenceRepository(AccountDeletionPersistence):
             ).fetchone()
         return int(row["total_bytes"]) if row else 0
 
+    def count_owner_analysis_jobs_since(self, owner_id: str, since_iso: str) -> int:
+        """Photo analyses an owner started at or after since_iso (UTC ISO), failed ones excluded."""
+        with self._connection() as conn:
+            row = conn.execute(
+                """
+                select count(*) as total
+                  from analysis_jobs
+                 where owner_id = ? and created_at >= ? and status <> 'failed'
+                """,
+                (owner_id, since_iso),
+            ).fetchone()
+        return int(row["total"]) if row else 0
+
     def list_expired_image_uploads(self, now_iso: str, *, limit: int = 100) -> list[ImageUploadRecord]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("invalid_retention_batch")
@@ -1829,6 +1844,19 @@ class PostgresPersistenceRepository(AccountDeletionPersistence):
                 """,
             ).fetchone()
         return int(row["total_bytes"]) if row else 0
+
+    def count_owner_analysis_jobs_since(self, owner_id: str, since_iso: str) -> int:
+        """Photo analyses an owner started at or after since_iso (UTC ISO), failed ones excluded."""
+        with self._connection() as conn:
+            row = conn.execute(
+                """
+                select count(*) as total
+                  from analysis_jobs
+                 where owner_id = %s and created_at >= %s and status <> 'failed'
+                """,
+                (owner_id, since_iso),
+            ).fetchone()
+        return int(row["total"]) if row else 0
 
     def list_expired_image_uploads(self, now_iso: str, *, limit: int = 100) -> list[ImageUploadRecord]:
         if type(limit) is not int or not 1 <= limit <= 100:

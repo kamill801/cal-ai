@@ -9,6 +9,7 @@ compliance on the owner's behalf. No credentials belong in this document.
 
 - App: Trust First Nutrition; operator display name: 아르케.
 - Per-app public support email: areche.ai.kr@gmail.com (approved spelling).
+  - 2026-12-19: owner corrected the support email to arche.ai.kr@gmail.com (same mailbox as the Apple Developer account). Code, public pages and listing drafts now use it; the Play Console contact must be updated to match.
 - Mailbox control/delivery, legal identity and required business details remain
   unverified. The support address is not the Google login. Korean sole-proprietor
   status is owner-reported, not conversion approval.

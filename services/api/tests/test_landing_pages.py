@@ -71,7 +71,7 @@ def test_hidden_web_entries_do_not_serve_the_spa_or_reflect_tokens(monkeypatch):
             assert "not-to-reflect" not in response.text
     deletion = client.get("/account-deletion").text
     assert 'href="/?action=delete-account"' not in deletion
-    assert "mailto:areche.ai.kr@gmail.com" in deletion
+    assert "mailto:arche.ai.kr@gmail.com" in deletion
 
 
 def test_original_app_can_be_restored_with_one_flag(monkeypatch, tmp_path):

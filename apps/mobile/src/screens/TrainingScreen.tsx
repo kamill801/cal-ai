@@ -169,7 +169,7 @@ export function TrainingScreen({ dashboard, plan, history, status, error, visibl
 
   return (
     <View style={styles.screen}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <View style={styles.headerCopy}>
             <Text style={styles.eyebrow}>{session ? "운동 중" : "오늘의 운동"}</Text>
@@ -323,10 +323,12 @@ function WorkoutSheetContent({ children }: { readonly children: ReactNode }) {
   const [keyboardTop, setKeyboardTop] = useState<number | undefined>();
 
   useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const show = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => setKeyboardTop(endCoordinates.screenY));
+    if (Platform.OS !== "android" && Platform.OS !== "ios") return;
+    // iOS: lift the sheet with the keyboard animation instead of after it.
+    const [showEvent, hideEvent] = Platform.OS === "ios" ? ["keyboardWillShow", "keyboardWillHide"] as const : ["keyboardDidShow", "keyboardDidHide"] as const;
+    const show = Keyboard.addListener(showEvent, ({ endCoordinates }) => setKeyboardTop(endCoordinates.screenY));
     // A hidden Android keyboard still reports a screenY that excludes the system bars.
-    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardTop(undefined));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardTop(undefined));
     setKeyboardTop(Keyboard.metrics()?.screenY);
     return () => { show.remove(); hide.remove(); };
   }, []);
