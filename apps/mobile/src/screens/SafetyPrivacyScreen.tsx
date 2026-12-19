@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { getApiBaseUrl } from "../api/config";
 import { TrustBuddy } from "../components/TrustBuddy";
@@ -6,11 +6,13 @@ import { ConsentCheckbox } from "./PrivacyConsentScreen";
 import type { RequestStatus } from "../flow/scanToSaveFlow";
 import { colors, radii, shadows, spacing, typography } from "../theme";
 
-export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteAccount, hasProfile = true, accountDeletionPending = false, deletionStatus, deletionError, analyticsEnabled = false, canChangeAnalytics = false, consentStatus = "idle", consentError, onChangeAnalytics, onRevokeHealth, onRetryConsent }: { readonly onBack?: () => void; readonly onSignOut?: () => void; readonly onDeleteData: () => void; readonly onDeleteAccount?: () => void; readonly hasProfile?: boolean; readonly accountDeletionPending?: boolean; readonly deletionStatus: RequestStatus; readonly deletionError?: string; readonly analyticsEnabled?: boolean; readonly canChangeAnalytics?: boolean; readonly consentStatus?: RequestStatus; readonly consentError?: string; readonly onChangeAnalytics?: (enabled: boolean) => void; readonly onRevokeHealth?: () => void; readonly onRetryConsent?: () => void }) {
+export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteAccount, hasProfile = true, accountDeletionPending = false, deletionStatus, deletionError, analyticsEnabled = false, canChangeAnalytics = false, consentStatus = "idle", consentError, onChangeAnalytics, onRevokeHealth, onRetryConsent, bodyPhotoEnabled = false }: { readonly bodyPhotoEnabled?: boolean; readonly onBack?: () => void; readonly onSignOut?: () => void; readonly onDeleteData: () => void; readonly onDeleteAccount?: () => void; readonly hasProfile?: boolean; readonly accountDeletionPending?: boolean; readonly deletionStatus: RequestStatus; readonly deletionError?: string; readonly analyticsEnabled?: boolean; readonly canChangeAnalytics?: boolean; readonly consentStatus?: RequestStatus; readonly consentError?: string; readonly onChangeAnalytics?: (enabled: boolean) => void; readonly onRevokeHealth?: () => void; readonly onRetryConsent?: () => void }) {
   const isDeleting = deletionStatus === "loading";
   const [confirmation, setConfirmation] = useState<"profile" | "account">();
   const [confirmationText, setConfirmationText] = useState("");
   const [linkError, setLinkError] = useState<string>();
+  const [errorKind, setErrorKind] = useState<"profile" | "account">();
+  const pendingDeletion = useRef<(() => void) | undefined>(undefined);
 
   function confirmDeletion(kind: "profile" | "account"): void {
     setConfirmationText("");
@@ -20,8 +22,21 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
   function submitDeletion(): void {
     if (isDeleting || !confirmation || (confirmation === "account" && confirmationText !== "탈퇴")) return;
     const action = confirmation === "account" ? onDeleteAccount : onDeleteData;
+    setErrorKind(confirmation);
     setConfirmation(undefined);
     setConfirmationText("");
+    if (Platform.OS !== "ios") {
+      action?.();
+      return;
+    }
+    // iOS: Sign in with Apple re-auth cannot present while this modal is still dismissing.
+    pendingDeletion.current = action;
+    setTimeout(runPendingDeletion, 700);
+  }
+
+  function runPendingDeletion(): void {
+    const action = pendingDeletion.current;
+    pendingDeletion.current = undefined;
     action?.();
   }
 
@@ -48,10 +63,10 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>사진과 기록</Text>
-        <ChecklistItem title="음식 사진" body="사진을 보내기 전에 매번 동의를 받아요. 선택한 음식 사진은 비공개 저장소에 보관하며, 사진과 식사 구분 및 분석 결과가 OpenAI의 영양 분석과 모델 개선·학습에 공유돼요. 공유를 원하지 않으면 사진 선택을 취소할 수 있어요." />
+        <ChecklistItem title="음식 사진" body="사진을 보내기 전에 매번 동의를 받아요. 선택한 음식 사진은 비공개 저장소에 보관하며, 사진과 식사 구분은 OpenAI의 영양 분석에만 쓰이고 AI 모델 학습에는 공유하지 않아요. 보내고 싶지 않으면 사진 선택을 취소할 수 있어요." />
         <ChecklistItem title="분석 결과" body="칼로리와 영양값은 사진을 바탕으로 한 추정치예요. 저장 전에 음식 이름과 영양값을 직접 확인하고 수정할 수 있어요." />
         <ChecklistItem title="건강 기록" body="동의 후 목표, 식사, 운동, 체중과 회복 기록을 서버에 저장하고 목표 계산과 코칭에 사용해요. 서비스 이용 분석은 별도로 선택하며 계정과 연결될 수 있어요." />
-        <ChecklistItem title="신체 사진" body="신체 체크인 사진은 별도로 동의한 뒤 선택해서 전송해요. 신원, 질환, 외모 점수를 추정하지 않으며, 현재 제공되는 관찰이 실제 AI 분석인지 모의 결과인지 확인할 수 있어요." />
+        {bodyPhotoEnabled ? <ChecklistItem title="신체 사진" body="신체 체크인 사진은 별도로 동의한 뒤 선택해서 전송해요. 신원, 질환, 외모 점수를 추정하지 않아요." /> : null}
       </View>
 
       <View style={styles.card}>
@@ -94,7 +109,7 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
       {hasProfile && !accountDeletionPending ? <View style={styles.dangerZone}>
         <Text style={styles.dangerTitle}>내 앱 데이터 관리</Text>
         <Text style={styles.dangerBody}>삭제하면 현재 프로필에 연결된 기록과 원본 사진이 사라지며 복구할 수 없어요.</Text>
-        {deletionError ? <Text style={styles.errorText}>{deletionError}</Text> : null}
+        {deletionError && errorKind === "profile" ? <Text style={styles.errorText}>{deletionError}</Text> : null}
         <TouchableOpacity
           activeOpacity={0.86}
           style={[styles.deleteButton, isDeleting && styles.buttonDisabled]}
@@ -108,13 +123,13 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
       </View> : null}
       {onDeleteAccount ? <View style={styles.dangerZone}>
         <Text style={styles.dangerTitle}>계정 탈퇴</Text>
-        <Text style={styles.dangerBody}>{accountDeletionPending ? "계정 삭제가 접수되어 새 기록 작성은 차단됐어요. 서버에서 삭제를 계속 진행하며, 로그인 계정이 사라져도 사진 정리는 진행 중일 수 있어요." : "로그인 계정과 모든 프로필의 기록·사진 삭제를 요청해요. 접수와 완료는 다르며, 외부 사진 정리에는 시간이 필요할 수 있어요. 삭제한 데이터는 복구할 수 없고 카카오 계정 자체는 삭제되지 않아요."}</Text>
-        {deletionError ? <Text style={styles.errorText} accessibilityRole="alert">{deletionError}</Text> : null}
+        <Text style={styles.dangerBody}>{accountDeletionPending ? "계정 삭제가 접수되어 새 기록 작성은 차단됐어요. 서버에서 삭제를 계속 진행하며, 로그인 계정이 사라져도 사진 정리는 진행 중일 수 있어요." : "로그인 계정과 모든 프로필의 기록·사진 삭제를 요청해요. 접수와 완료는 다르며, 외부 사진 정리에는 시간이 필요할 수 있어요. 삭제한 데이터는 복구할 수 없어요. 카카오·Apple 계정 자체는 삭제되지 않고, Apple로 로그인했다면 말차와의 Apple 로그인 연결도 해지해요."}</Text>
+        {deletionError && errorKind !== "profile" ? <Text style={styles.errorText} accessibilityRole="alert">{deletionError}</Text> : null}
         <TouchableOpacity style={[styles.deleteButton, isDeleting && styles.buttonDisabled]} onPress={() => confirmDeletion("account")} disabled={isDeleting} accessibilityRole="button" accessibilityState={{ disabled: isDeleting, busy: isDeleting }}>
           <Text style={styles.deleteButtonText}>{isDeleting ? "삭제 중" : accountDeletionPending ? "계정 삭제 다시 시도" : "계정 탈퇴"}</Text>
         </TouchableOpacity>
       </View> : null}
-      <Modal visible={Boolean(confirmation)} transparent animationType="fade" onRequestClose={() => setConfirmation(undefined)}>
+      <Modal visible={Boolean(confirmation)} transparent animationType="fade" onRequestClose={() => setConfirmation(undefined)} onDismiss={runPendingDeletion}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modal} keyboardShouldPersistTaps="handled" accessibilityViewIsModal>
             <Text style={styles.sectionTitle} accessibilityRole="header">{confirmation === "account" ? "계정과 모든 기록을 삭제할까요?" : "현재 프로필의 기록을 삭제할까요?"}</Text>

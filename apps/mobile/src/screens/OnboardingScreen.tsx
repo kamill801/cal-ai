@@ -51,7 +51,7 @@ export function OnboardingScreen({ status, error, target, warnings, onSubmit, on
   const rangeWarning = numericRangeWarning({ age, heightCm, currentWeightKg, targetWeightKg, sessionMinutes });
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <Text style={styles.eyebrow}>초기 목표 설정</Text>

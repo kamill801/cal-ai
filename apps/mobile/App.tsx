@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity,
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ApiClientError, createCalAiApiClient, type BillingStatus } from "./src/api";
 import { createAnalyticsEventClient, createForegroundHeartbeat, type AnalyticsEventName, type AnalyticsProperties } from "./src/analytics";
+import { requestAppleAuthorizationCode, usesAppleSignIn } from "./src/auth/appleLogin";
 import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession";
 import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
@@ -47,6 +48,7 @@ export default function App() {
 }
 
 function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
+  const bodyPhotoEnabled = auth.enabled && process.env.EXPO_PUBLIC_BODY_PHOTO_ENABLED === "true";
   const [state, dispatch] = useReducer(scanToSaveReducer, undefined, createInitialScanToSaveState);
   const [appScreen, setAppScreen] = useState<AppScreen>("onboarding");
   const [onboardingStatus, setOnboardingStatus] = useState<RequestStatus>("idle");
@@ -481,26 +483,35 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     }
   }, [purchaseBusy, purchaseUserId, waitForProAccess]);
 
+  // A token refresh recreates apiClient; that must not resend an upload or a quota-counted analysis request.
+  const startedScanRequestId = useRef<number | undefined>(undefined);
+  const liveScanRequestId = useRef<number | undefined>(undefined);
+  liveScanRequestId.current = healthConsentAccepted ? state.pendingCommand?.requestId : undefined;
+
   useEffect(() => {
     const command = state.pendingCommand;
     if (!healthConsentAccepted || !command) {
       return;
     }
-
-    let isCurrent = true;
+    if (startedScanRequestId.current === command.requestId) {
+      return;
+    }
+    startedScanRequestId.current = command.requestId;
+    const requestId = command.requestId;
+    const isCurrent = () => liveScanRequestId.current === requestId;
 
     async function runCommand(activeCommand: ScanToSaveCommand) {
       try {
         if (activeCommand.type === "FETCH_ANALYSIS_JOB" && activeCommand.delayMs && activeCommand.delayMs > 0) {
           await delay(activeCommand.delayMs);
-          if (!isCurrent) {
+          if (!isCurrent()) {
             return;
           }
         }
         switch (activeCommand.type) {
           case "UPLOAD_IMAGE": {
             const uploaded = await uploadImageToStorage(activeCommand, apiClient);
-            if (isCurrent) {
+            if (isCurrent()) {
               dispatch({ type: "IMAGE_UPLOADED", imageUploadId: uploaded.imageUploadId });
             }
             return;
@@ -512,14 +523,14 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               profileId,
               mealType: activeCommand.mealType
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               dispatch({ type: "ANALYSIS_JOB_CREATED", analysisJobId: created.analysisJobId });
             }
             return;
           }
           case "FETCH_ANALYSIS_JOB": {
             const job = await apiClient.getAnalysisJob(activeCommand.jobId);
-            if (isCurrent) {
+            if (isCurrent()) {
               if ((job.status === "completed" || job.status === "needs_clarification") && job.result) {
                 trackEvent("analysis_completed", "analyzing", { status: job.status });
               }
@@ -533,7 +544,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               questionKey: activeCommand.questionKey,
               value: activeCommand.value
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               trackEvent("clarification_answered", "clarifying");
               dispatch({ type: "CLARIFICATION_SUBMITTED", analysis: clarified.result, rangeNarrowing: clarified.rangeNarrowing });
             }
@@ -548,7 +559,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               profileId,
               loggedOn: todayIso()
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               trackEvent("meal_saved", "review");
               setCoachDashboard((current) => mergeSavedMealDashboard(current, impact));
               dispatch({ type: "MEAL_SAVED", impact });
@@ -557,7 +568,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           }
         }
       } catch (error) {
-        if (!isCurrent) {
+        if (!isCurrent()) {
           return;
         }
         if (["CREATE_ANALYSIS_JOB", "FETCH_ANALYSIS_JOB"].includes(activeCommand.type)) {
@@ -579,10 +590,6 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     }
 
     void runCommand(command);
-
-    return () => {
-      isCurrent = false;
-    };
   }, [apiClient, profileId, state.pendingCommand, trackEvent, healthConsentAccepted]);
 
   useEffect(() => {
@@ -942,13 +949,33 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     if (!auth.session || deletionStatus === "loading" || accountDeleted) return;
     setDeletionStatus("loading");
     setDeletionError(undefined);
+    let appleAuthorizationCode: string | undefined;
+    if (Platform.OS === "ios" && usesAppleSignIn(auth.session)) {
+      // Apple requires revoking the Sign in with Apple grant, so confirm with Apple first.
+      let code: string;
+      try {
+        code = await requestAppleAuthorizationCode();
+      } catch {
+        if (!privacyAccess.current.active) return;
+        setDeletionStatus("error");
+        setDeletionError("Apple 확인을 완료하지 못했어요. 잠시 후 계정 탈퇴를 다시 시도해 주세요.");
+        return;
+      }
+      if (!privacyAccess.current.active) return;
+      if (code === "cancelled") {
+        setDeletionStatus("idle");
+        setDeletionError("Apple 확인을 취소해서 계정 탈퇴를 진행하지 않았어요.");
+        return;
+      }
+      appleAuthorizationCode = code;
+    }
     privacyAccess.current.analytics = false;
     setAnalyticsSuspended(true);
     let result: Awaited<ReturnType<typeof apiClient.deleteAccount>>;
     try {
       await analyticsClient.clearSession().catch(() => undefined);
       if (!privacyAccess.current.active) return;
-      result = await apiClient.deleteAccount();
+      result = await apiClient.deleteAccount({ appleAuthorizationCode });
     } catch (error) {
       if (!privacyAccess.current.active) return;
       setDeletionStatus("error");
@@ -1076,6 +1103,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         onChangeAnalytics={(enabled) => void savePrivacyConsent(enabled)}
         onRevokeHealth={() => void savePrivacyConsent(false, false)}
         onRetryConsent={retryPrivacyConsent}
+        bodyPhotoEnabled={bodyPhotoEnabled}
       />
     </View></SafeAreaView>;
   }
@@ -1087,6 +1115,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         onSubmit={(analyticsConsent) => void savePrivacyConsent(analyticsConsent)}
         onRetry={retryPrivacyConsent}
         onManage={() => setAppScreen("safety")}
+        bodyPhotoEnabled={bodyPhotoEnabled}
         onSignOut={auth.enabled ? () => void signOut() : undefined} />
     </SafeAreaView>;
   }
@@ -1237,7 +1266,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           latestBodyCheckIn={latestBodyCheckIn}
           status={coachStatus}
           error={coachError}
-          bodyPhotoEnabled={auth.enabled && process.env.EXPO_PUBLIC_BODY_PHOTO_ENABLED === "true"}
+          bodyPhotoEnabled={bodyPhotoEnabled}
           onOpenSafety={() => setAppScreen("safety")}
           onLogWeight={(weightKg) => void logWeight(weightKg)}
           onLogWellness={(input) => void logWellness(input)}

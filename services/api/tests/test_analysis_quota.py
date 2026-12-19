@@ -89,6 +89,18 @@ def test_limit_is_off_while_checkout_is_closed(monkeypatch: pytest.MonkeyPatch) 
     assert status["daily_analysis_limit"] is None and status["daily_analyses_used"] == 0
 
 
+def test_review_accounts_can_be_exempted(checkout_open, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANALYSIS_QUOTA_EXEMPT_OWNER_IDS", " other-user , app-review-1 ")
+    for n in range(4):
+        assert analyze("app-review-1", n).status_code == 200
+    status = client.get("/v1/billing/status", headers=headers("app-review-1")).json()
+    assert status["daily_analysis_limit"] is None
+    # a user not on the list is still limited
+    assert analyze("free-4", 1).status_code == 200
+    assert analyze("free-4", 2).status_code == 200
+    assert analyze("free-4", 3).status_code == 429
+
+
 def test_limit_can_be_tuned_by_environment(checkout_open, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FREE_DAILY_PHOTO_ANALYSES", "1")
     assert analyze("free-3", 1).status_code == 200

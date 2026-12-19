@@ -5,7 +5,7 @@ This supersedes this file's old schema-v3, no-inventory acceptance and
 cron-secret-alone retention instructions. Local implementation/test evidence
 is not provider-erasure or production activation approval. See
 `DATA-SAFETY-2026-11-17.md` for the current policy/declaration matrix.
-Operator: 아르케. Support: areche.ai.kr@gmail.com, independent of the Supabase admin account.
+Operator: 아르케. Support: arche.ai.kr@gmail.com, independent of the Supabase admin account.
 
 ## HTTP Contract
 

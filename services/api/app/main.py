@@ -44,7 +44,12 @@ from app.public_routes import router as public_router
 from app.landing_routes import WEB_DIRECTORY, router as landing_router
 from app.recruitment_routes import router as recruitment_router
 from app.privacy_routes import consent_error, current_consent, router as privacy_router
-from app.account_routes import account_deletion_gate, router as account_router, worker_router as account_worker_router
+from app.account_routes import (
+    account_deletion_gate,
+    apple_notification_router,
+    router as account_router,
+    worker_router as account_worker_router,
+)
 from app.analytics_routes import billing_router, router as analytics_router
 from app.billing_routes import webhook_router as billing_webhook_router
 from app.services.analysis_provider import (
@@ -108,6 +113,7 @@ app.include_router(public_router)
 app.include_router(privacy_router)
 app.include_router(account_router)
 app.include_router(account_worker_router)
+app.include_router(apple_notification_router)
 app.include_router(landing_router)
 app.include_router(recruitment_router)
 app.mount("/beta-assets", StaticFiles(directory=WEB_DIRECTORY / "assets"), name="beta-assets")

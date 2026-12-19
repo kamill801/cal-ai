@@ -17,7 +17,7 @@ export const DAILY_ANALYSIS_LIMIT_CODE = "daily_analysis_limit_reached";
 export function titleForApiError(kind: ClientErrorKind, code?: string): string {
   switch (kind) {
     case "network":
-      return "API 서버에 연결할 수 없어요";
+      return "서버에 연결할 수 없어요";
     case "provider":
       return titleForProviderError(code);
     case "validation":

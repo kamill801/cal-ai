@@ -158,7 +158,8 @@ export interface CalAiApiClient {
   getWeeklyCoach(profileId: string): Promise<WeeklyCoachReport>;
   getBillingStatus(): Promise<BillingStatus>;
   deleteProfile(profileId: string): Promise<ProfileDeletionResult>;
-  deleteAccount(): Promise<{ status: "deleted" | "pending" }>;
+  /** appleAuthorizationCode: fresh Sign in with Apple code so the server can revoke the Apple grant. */
+  deleteAccount(options?: { appleAuthorizationCode?: string }): Promise<{ status: "deleted" | "pending" }>;
 }
 
 export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: string, onConsentRequired?: () => void): CalAiApiClient {
@@ -446,8 +447,9 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
       clearPrivacyConsent();
       return result;
     },
-    async deleteAccount() {
-      const result = await call<unknown>("/v1/account", { method: "DELETE", body: { confirm: true } });
+    async deleteAccount(options) {
+      const body = options?.appleAuthorizationCode ? { confirm: true, apple_authorization_code: options.appleAuthorizationCode } : { confirm: true };
+      const result = await call<unknown>("/v1/account", { method: "DELETE", body });
       if (result && typeof result === "object" && "status" in result && (result.status === "deleted" || result.status === "pending")) {
         clearPrivacyConsent();
         return { status: result.status };
@@ -470,7 +472,7 @@ async function request<T>(root: string, path: string, options: { method?: "GET" 
     });
   } catch {
     throw new ApiClientError({
-      message: "API 서버에 연결할 수 없어요. FastAPI 서버가 켜져 있는지 확인한 뒤 다시 시도해 주세요.",
+      message: "서버에 연결할 수 없어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
       code: "network_error",
       kind: "network",
       retryable: true

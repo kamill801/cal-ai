@@ -50,7 +50,7 @@ export function LoginScreen({ configured, loading, error, onKakaoLogin, onAppleL
         <TrustBuddy size={96} pose="welcome" />
         <Text style={styles.eyebrow}>TRUST FIRST</Text>
         <Text style={styles.title}>내 기록을 이어서{`\n`}몸의 변화를 만들어요</Text>
-        <Text style={styles.subtitle}>식사, 운동, 신체 체크인을 한 계정에 안전하게 모아 매일의 다음 행동을 연결해요.</Text>
+        <Text style={styles.subtitle}>식사, 운동, 체중 기록을 한 계정에 안전하게 모아 매일의 다음 행동을 연결해요.</Text>
       </View>
       <View style={styles.panel}>
         <TouchableOpacity style={[styles.kakaoButton, disabled && styles.disabled]} disabled={disabled} onPress={onKakaoLogin} accessibilityRole="button" accessibilityState={{ disabled, busy: loading }}>

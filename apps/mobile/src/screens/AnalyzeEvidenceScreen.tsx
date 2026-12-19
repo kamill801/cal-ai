@@ -83,7 +83,7 @@ export function AnalyzeEvidenceScreen({
           <View style={[styles.scanCorner, styles.scanCornerBottomLeft]} />
           <View style={[styles.scanCorner, styles.scanCornerBottomRight]} />
           <Text style={styles.placeholderTitle}>식사 사진 준비 완료</Text>
-          <Text style={styles.placeholderBody}>FastAPI 분석 작업을 만들고 결과를 불러오는 중이에요.</Text>
+          <Text style={styles.placeholderBody}>사진을 분석하고 결과를 불러오는 중이에요.</Text>
         </View>
       )}
 

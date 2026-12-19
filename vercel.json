@@ -35,7 +35,7 @@
       "dest": "api/index.py"
     },
     {
-      "src": "/webhooks/revenuecat",
+      "src": "/webhooks/(revenuecat|apple-sign-in)",
       "dest": "api/index.py"
     },
     {

@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Crypto from "expo-crypto";
 import { Platform } from "react-native";
@@ -45,6 +45,28 @@ export async function signInWithApple(client: SupabaseClient): Promise<AppleLogi
     await client.auth.updateUser({ data: { full_name: fullName } }).catch(() => undefined);
   }
   return "signed_in";
+}
+
+/** Whether this Supabase user ever signed in with Apple (their Apple grant must be revoked on deletion). */
+export function usesAppleSignIn(session: Session | undefined): boolean {
+  const metadata = session?.user.app_metadata ?? {};
+  const providers: unknown = metadata.providers;
+  return metadata.provider === "apple" || (Array.isArray(providers) && providers.includes("apple"));
+}
+
+/**
+ * Asks Apple to confirm the user again and returns a fresh one-time authorization code,
+ * which the server exchanges and revokes during account deletion (guideline 5.1.1(v)).
+ */
+export async function requestAppleAuthorizationCode(): Promise<string | "cancelled"> {
+  try {
+    const credential = await AppleAuthentication.signInAsync({ requestedScopes: [] });
+    if (!credential.authorizationCode) throw new Error("apple_authorization_code_missing");
+    return credential.authorizationCode;
+  } catch (error) {
+    if (isAppleCancel(error)) return "cancelled";
+    throw error;
+  }
 }
 
 export function isAppleCancel(error: unknown): boolean {

@@ -32,7 +32,7 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
   const photoActionsDisabled = loading || !bodyAnalysisConsent;
 
   const content = (
-    <ScrollView {...scrollProps} style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <ScrollView {...scrollProps} style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={styles.header}>
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>내 기록</Text>
@@ -63,16 +63,8 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
           </TouchableOpacity>
         </ProgressDisclosure>
 
+        {bodyPhotoEnabled ? (
         <ProgressDisclosure icon={Camera} title="신체 사진" detail="선택 기록">
-          {!bodyPhotoEnabled ? (
-            <View style={styles.detail}>
-              <Text style={styles.detailTitle}>신체 사진은 로그인 보호 후 제공해요</Text>
-              <Text style={styles.body}>이번 베타에서는 체중과 회복 기록을 먼저 사용할 수 있어요. 신체 사진은 로그인으로 사용자를 구분하고 삭제 정책을 확인한 뒤 열 예정이에요.</Text>
-              <TouchableOpacity style={styles.secondaryFullButton} onPress={onOpenSafety} accessibilityRole="button">
-                <Text style={styles.secondaryButtonText}>사진과 기록 처리 방식 보기</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
             <View style={styles.detail}>
               <Text style={styles.body}>같은 조명과 거리, 자세로 찍으면 지난 기록과 비교하기 좋아요. 원하는 촬영 방향을 먼저 골라주세요.</Text>
               <View style={styles.viewSelector} accessibilityRole="radiogroup" accessibilityLabel="신체 사진 촬영 방향">
@@ -134,7 +126,6 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
               </View>
               {!latestBodyCheckIn ? <Text style={styles.emptyState}>아직 저장된 신체 사진이 없어요. 첫 기록을 남기면 다음 체크인부터 같은 방향의 변화를 비교할 수 있어요.</Text> : null}
             </View>
-          )}
 
           {latestBodyCheckIn ? (
             <View style={styles.detail}>
@@ -149,6 +140,7 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
             </View>
           ) : null}
         </ProgressDisclosure>
+        ) : null}
 
         <ProgressDisclosure icon={Flag} title="현재 목표 점검" detail="기록 기반">
           {targetAdjustment ? (

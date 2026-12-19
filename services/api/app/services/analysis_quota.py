@@ -49,6 +49,14 @@ def quota_enforced() -> bool:
     return revenuecat_configured()
 
 
+def quota_exempt(owner_id: str | None) -> bool:
+    """App Store / Play review accounts listed in ANALYSIS_QUOTA_EXEMPT_OWNER_IDS skip the free limit."""
+    if not owner_id:
+        return False
+    raw = os.environ.get("ANALYSIS_QUOTA_EXEMPT_OWNER_IDS") or ""
+    return owner_id in {item.strip() for item in raw.split(",") if item.strip()}
+
+
 def day_start_utc_iso(now: datetime | None = None) -> str:
     """Start of today in Korea, as a UTC ISO string comparable with analysis_jobs.created_at."""
     local_now = (now or datetime.now(UTC)).astimezone(QUOTA_TIMEZONE)
@@ -63,7 +71,7 @@ def next_reset_utc(now: datetime | None = None) -> datetime:
 
 
 def analysis_quota(*, owner_id: str | None, entitled: bool, repository, now: datetime | None = None) -> AnalysisQuota:
-    if not owner_id or entitled or not quota_enforced():
+    if not owner_id or entitled or not quota_enforced() or quota_exempt(owner_id):
         return AnalysisQuota(limit=None, used=0)
     used = repository.count_owner_analysis_jobs_since(owner_id, day_start_utc_iso(now))
     return AnalysisQuota(limit=free_daily_limit(), used=used)

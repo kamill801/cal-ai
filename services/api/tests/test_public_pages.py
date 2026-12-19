@@ -67,7 +67,7 @@ def test_public_notices_are_real_html_without_auth(path, title, monkeypatch):
     assert title in response.text
     assert "말차" in response.text
     assert "아르케" in response.text
-    assert "areche.ai.kr@gmail.com" in response.text
+    assert "arche.ai.kr@gmail.com" in response.text
     assert "최종 법률 검토나 준법 확인을 마쳤다는 뜻이 아닙니다" in response.text
 
 
@@ -132,8 +132,8 @@ def test_get_pages_never_authenticate_or_operate_on_accounts(path, _title, monke
 def test_policy_effective_date_and_version_are_public_and_configurable(path, _title, monkeypatch):
     client = TestClient(app)
     default = client.get(path).text
-    assert '<time datetime="2026-12-04">2026-12-04</time>' in default
-    assert "정책 문서 버전: 2026-12-04.1" in default
+    assert '<time datetime="2026-12-19">2026-12-19</time>' in default
+    assert "정책 문서 버전: 2026-12-19.1" in default
     monkeypatch.setenv("PUBLIC_POLICY_EFFECTIVE_DATE", "2026-12-01")
     monkeypatch.setenv("PUBLIC_POLICY_VERSION", "2026-12-01.2")
     configured = client.get(path).text
@@ -157,8 +157,8 @@ def test_policy_effective_date_and_version_are_public_and_configurable(path, _ti
 def test_invalid_public_metadata_falls_back_without_leaking_values(setting, value, monkeypatch):
     monkeypatch.setenv(setting, value)
     html = TestClient(app).get("/privacy").text
-    assert '<time datetime="2026-12-04">2026-12-04</time>' in html
-    assert "정책 문서 버전: 2026-12-04.1" in html
+    assert '<time datetime="2026-12-19">2026-12-19</time>' in html
+    assert "정책 문서 버전: 2026-12-19.1" in html
     if value:
         assert value not in html
 
@@ -291,7 +291,7 @@ def test_off_app_deletion_request_is_prominent_without_promising_automatic_erasu
     assert html.index("앱 없이 계정 삭제 요청하기") < html.index("계정과 연결된 데이터를 삭제하려면")
     document = PublicDocument(html)
     assert any(
-        tag == "a" and attrs.get("href", "").startswith("mailto:areche.ai.kr@gmail.com?subject=")
+        tag == "a" and attrs.get("href", "").startswith("mailto:arche.ai.kr@gmail.com?subject=")
         for tag, attrs in document.elements
     )
     assert "앱을 다시 설치하지 않아도" in html
@@ -304,9 +304,9 @@ def test_ai_notice_separates_response_storage_from_provider_retention_and_report
     for fact in (
         "응답 저장 옵션과 별개로 부정사용 모니터링·안전 검토에 따른 보관",
         "이미 전송된 제공자 측 자료의 삭제를 뜻하지 않습니다",
-        "현재 음식 사진의 분석 요청과 결과는 모델 개선·학습에도 공유됩니다",
+        "운영자는 OpenAI의 모델 학습용 데이터 공유를 사용하지 않습니다",
         "AI 결과가 부적절하거나 잘못되었다고 생각하면",
-        "문의 접수만으로 모델 학습 제외나 제공자 자료 삭제가 자동 적용되지는 않습니다",
+        "문의 접수만으로 제공자 측 자료 삭제가 자동 적용되지는 않습니다",
     ):
         assert fact in html
 
@@ -315,7 +315,9 @@ def test_support_describes_reviewer_access_without_publishing_or_attesting_crede
     html = TestClient(app).get("/support").text
     assert "이메일로 로그인" in html
     assert "이미 발급된 계정" in html
-    assert "Play Console의 비공개 앱 액세스" in html
+    assert "Google Play Console의 앱 액세스" in html
+    assert "App Store Connect의 심사 정보" in html
+    assert "Apple로 로그인" in html
     assert "이메일·비밀번호는 이 페이지에 게시하지 않습니다" in html
     assert "이메일 소유권 검증 기능을 제공하지 않습니다" in html
     assert "운영자 아르케가 직접 관리하며 개인정보·삭제 요청을 받습니다" in html
@@ -358,14 +360,26 @@ def test_vercel_routes_public_notices_before_spa_fallback():
     assert routes[public_route]["dest"] == "api/index.py"
 
 
-def test_privacy_discloses_food_photo_model_improvement_and_separate_choice():
+def test_privacy_discloses_food_photo_analysis_without_training_and_separate_choice():
     html = TestClient(app).get("/privacy").text
     for text in (
         "매번 별도의 체크박스로 동의를 받습니다",
-        "AI 모델 개선·학습에도 공유됩니다",
+        "AI 모델 학습을 위한 데이터 공유는 사용하지 않습니다",
         "동의하지 않으면 사진 선택·전송을 시작하지 않으며",
         "선택형 서비스 이용 분석 동의는 서로 다릅니다",
-        "앱 0.1.6(9)부터 적용됩니다",
+        "2026년 12월 19일부터 적용됩니다",
     ):
         assert text in html
     assert "학습 활용 여부·보관 예외는 실제 제공자 계약과 계정 설정을 확인해야 합니다" not in html
+    assert "모델 개선·학습에도 공유" not in html
+
+
+def test_legal_pages_describe_apple_sign_in_and_revocation():
+    client = TestClient(app)
+    privacy = client.get("/privacy").text
+    deletion = client.get("/account-deletion").text
+    assert "Apple로 로그인 경로" in privacy
+    assert "Apple에 해당 앱의 로그인 연결 해지를 요청" in privacy
+    assert "카카오·Apple 계정 자체" in deletion
+    assert "Apple 로그인 연결 해지를 Apple에 요청" in deletion
+    assert "Trust%20First" not in deletion
