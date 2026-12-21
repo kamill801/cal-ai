@@ -1,26 +1,46 @@
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { dailyAnalysisUsageTitle } from "../billing/analysisQuota";
+import type { ProPackage } from "../billing/purchases";
 import { CoachCard } from "../components/CoachCard";
 import { TrustBuddy } from "../components/TrustBuddy";
 import { colors, radii, shadows, spacing, typography } from "../theme";
 
+const PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions?package=com.trustfirstnutrition.app";
+
 export function PlanScreen({
   onBack,
-  onCheckout,
+  onPurchase,
+  onRestore,
   configured,
+  entitled = false,
+  periodEnd,
+  packages = [],
   loading,
+  busy = false,
   error,
-  statusMessage
+  notice,
+  statusMessage,
+  dailyAnalysisLimit,
+  dailyAnalysesUsed = 0
 }: {
   readonly onBack: () => void;
-  readonly onCheckout: () => void;
+  readonly onPurchase: (packageId: string) => void;
+  readonly onRestore?: () => void;
   readonly configured: boolean;
+  readonly entitled?: boolean;
+  readonly periodEnd?: string;
+  readonly packages?: readonly ProPackage[];
   readonly loading: boolean;
+  readonly busy?: boolean;
   readonly error?: string;
+  readonly notice?: string;
   readonly statusMessage?: string;
+  readonly dailyAnalysisLimit?: number;
+  readonly dailyAnalysesUsed?: number;
 }) {
-  const checkoutDisabled = loading || !configured;
-  const actionLabel = configured ? "Pro 결제 시작" : "결제 준비 중";
+  const storeOpen = configured && packages.length > 0 && !entitled;
   const checkoutMessage = statusMessage ?? "현재 앱은 무료 베타 상태예요. 실제 결제 연결이 끝나기 전까지는 체크아웃을 시작하지 않아요.";
+  const periodEndLabel = formatPeriodEnd(periodEnd);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -31,7 +51,7 @@ export function PlanScreen({
       <View style={styles.hero}>
         <View style={styles.heroTop}>
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>무료 베타</Text>
+            <Text style={styles.badgeText}>{entitled ? "Pro" : "무료 베타"}</Text>
           </View>
           <TrustBuddy size={64} pose="coach" />
         </View>
@@ -55,23 +75,72 @@ export function PlanScreen({
         </View>
       </CoachCard>
 
+      {!entitled && dailyAnalysisLimit !== undefined ? (
+        <View style={styles.checkoutPanel} accessibilityLabel="오늘 무료 사진 분석 사용량">
+          <Text style={styles.checkoutTitle}>{dailyAnalysisUsageTitle(dailyAnalysisLimit, dailyAnalysesUsed)}</Text>
+          <Text style={styles.checkoutMessage}>
+            무료로는 하루 {dailyAnalysisLimit}회까지 사진을 분석할 수 있고, 매일 0시에 다시 채워져요. Pro는 횟수 제한 없이 분석할 수 있어요.
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.checkoutPanel}>
-        <Text style={styles.checkoutTitle}>결제는 아직 닫혀 있어요</Text>
-        <Text style={styles.checkoutMessage}>{checkoutMessage}</Text>
+        {entitled ? (
+          <>
+            <Text style={styles.checkoutTitle}>Pro를 이용하고 있어요</Text>
+            <Text style={styles.checkoutMessage}>
+              {periodEndLabel ? `현재 이용 기간은 ${periodEndLabel}까지예요. ` : ""}구독 변경과 해지는 Google Play 구독 메뉴에서 할 수 있어요.
+            </Text>
+            <TouchableOpacity style={styles.secondaryButton} onPress={() => void Linking.openURL(PLAY_SUBSCRIPTIONS_URL)} accessibilityRole="link">
+              <Text style={styles.secondaryButtonText}>Google Play에서 구독 관리</Text>
+            </TouchableOpacity>
+          </>
+        ) : storeOpen ? (
+          <>
+            <Text style={styles.checkoutTitle}>Pro 시작하기</Text>
+            {packages.map((item) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[styles.checkoutButton, busy && styles.checkoutButtonDisabled]}
+                onPress={() => onPurchase(item.id)}
+                disabled={busy}
+                activeOpacity={0.84}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.title} ${item.priceLabel}, ${item.periodLabel}${item.trialLabel ? `, ${item.trialLabel}` : ""}`}
+                accessibilityState={{ disabled: busy, busy }}
+              >
+                <Text style={styles.checkoutButtonText}>{item.title} · {item.priceLabel}</Text>
+                <Text style={styles.packageCaption}>{item.trialLabel ? `${item.trialLabel} 후 ` : ""}{item.periodLabel}</Text>
+              </TouchableOpacity>
+            ))}
+            <Text style={styles.disclosure}>
+              결제는 Google Play 계정으로 진행돼요. 구독은 해지하기 전까지 표시된 주기마다 자동으로 갱신되고, Google Play 구독 메뉴에서 언제든 해지할 수 있어요. 해지해도 이미 결제한 기간이 끝날 때까지 Pro를 쓸 수 있어요.
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.checkoutTitle}>결제는 아직 닫혀 있어요</Text>
+            <Text style={styles.checkoutMessage}>{checkoutMessage}</Text>
+          </>
+        )}
+        {notice ? <Text style={styles.noticeText}>{notice}</Text> : null}
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
-        <TouchableOpacity
-          style={[styles.checkoutButton, checkoutDisabled && styles.checkoutButtonDisabled]}
-          onPress={onCheckout}
-          disabled={checkoutDisabled}
-          activeOpacity={0.84}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: checkoutDisabled, busy: loading }}
-        >
-          {loading ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.checkoutButtonText}>{actionLabel}</Text>}
-        </TouchableOpacity>
+        {loading || busy ? <ActivityIndicator color={colors.leaf} /> : null}
+        {onRestore && !entitled ? (
+          <TouchableOpacity onPress={onRestore} disabled={busy} accessibilityRole="button" style={styles.restoreButton}>
+            <Text style={styles.restoreText}>구매 내역 복원</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </ScrollView>
   );
+}
+
+function formatPeriodEnd(value?: string): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일`;
 }
 
 function PlanFeature({ title, description }: { readonly title: string; readonly description: string }) {
@@ -108,5 +177,12 @@ const styles = StyleSheet.create({
   errorText: { color: colors.danger, ...typography.caption },
   checkoutButton: { minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: radii.control, backgroundColor: colors.black, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   checkoutButtonDisabled: { backgroundColor: colors.mutedSoft },
-  checkoutButtonText: { color: colors.surface, fontSize: 15, lineHeight: 20, fontWeight: "800" }
+  checkoutButtonText: { color: colors.surface, fontSize: 15, lineHeight: 20, fontWeight: "800" },
+  packageCaption: { color: colors.surface, ...typography.caption },
+  disclosure: { color: colors.muted, ...typography.caption },
+  noticeText: { color: colors.leaf, ...typography.bodyStrong },
+  secondaryButton: { minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: radii.control, borderWidth: 1, borderColor: colors.hairline, paddingHorizontal: spacing.lg },
+  secondaryButtonText: { color: colors.ink, ...typography.bodyStrong },
+  restoreButton: { alignSelf: "center", paddingVertical: spacing.sm },
+  restoreText: { color: colors.leaf, ...typography.caption, textDecorationLine: "underline" }
 });

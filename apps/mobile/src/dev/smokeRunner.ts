@@ -10,11 +10,13 @@ async function main() {
   const { runSessionRestoreSmoke } = require("./sessionRestoreSmoke") as { runSessionRestoreSmoke: () => void };
   const { runAuthAccessSmoke } = require("./authAccessSmoke") as { runAuthAccessSmoke: () => Promise<void> };
   const { runWorkoutLogSmoke } = require("./workoutLogSmoke") as { runWorkoutLogSmoke: () => void };
+  const { runBillingSmoke } = require("./billingSmoke") as { runBillingSmoke: () => Promise<void> };
   runAsyncFlowSmoke();
   runSessionRestoreSmoke();
   runWorkoutLogSmoke();
   await runApiClientSmoke();
   await runAuthAccessSmoke();
+  await runBillingSmoke();
   console.log("mobile async/API smoke passed");
 }
 

@@ -13,10 +13,10 @@ export function MealPhotoConsentScreen({ busy, onAccept, onCancel }: {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text accessibilityRole="header" style={styles.title}>음식 사진을 보내기 전에</Text>
-      <Text style={styles.body}>선택한 음식 사진과 식사 구분을 OpenAI에 보내 영양값을 분석해요. 현재 사진 분석 요청과 결과는 OpenAI의 AI 모델 개선·학습에도 공유돼요.</Text>
+      <Text style={styles.body}>선택한 음식 사진과 식사 구분을 OpenAI에 보내 영양값을 분석해요. 분석에만 쓰고, OpenAI의 AI 모델 학습에는 공유하지 않아요.</Text>
       <Text style={styles.body}>사람의 얼굴이나 신체, 이름·연락처, 의료 정보가 담긴 사진은 보내지 마세요. 음식만 보이는 사진을 선택해 주세요.</Text>
       <Text style={styles.body}>사진은 서비스의 비공개 저장소에 보관해요. OpenAI가 이미 받은 자료의 보관·삭제에는 해당 제공자의 정책이 적용되며, 앱에서 사진을 삭제해도 제공자 측 자료가 함께 삭제되는 것은 아니에요.</Text>
-      <ConsentCheckbox label="이번 음식 사진과 분석 결과를 OpenAI의 분석 및 모델 개선·학습에 공유하는 데 동의합니다"
+      <ConsentCheckbox label="이번 음식 사진을 OpenAI에 보내 영양 분석하는 데 동의합니다"
         checked={accepted} disabled={busy} onChange={() => setAccepted((value) => !value)} />
       <TouchableOpacity style={[styles.primary, disabled && styles.disabled]} disabled={disabled}
         accessibilityRole="button" accessibilityState={{ disabled, busy }} onPress={() => { if (!disabled) onAccept(); }}>

@@ -276,6 +276,7 @@ function appHarness(initialStatus, deletionIntent = false) {
     "./src/api": { ...apiExports, createCalAiApiClient: () => api },
     "./src/analytics": { createAnalyticsEventClient: () => analytics, createForegroundHeartbeat: () => ({ start() { calls.heartbeat += 1; }, stop() {} }) },
     "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {},
+    "./src/auth/appleLogin": { usesAppleSignIn: () => false, requestAppleAuthorizationCode: async () => "cancelled" },
     "./src/media/mealImagePicker": {
       captureMealImageWithCamera: async () => { calls.photoPicker.push("camera"); return pickPhoto(); },
       pickMealImageFromLibrary: async () => { calls.photoPicker.push("library"); return pickPhoto(); }

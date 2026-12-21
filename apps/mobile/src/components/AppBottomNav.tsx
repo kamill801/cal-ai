@@ -1,6 +1,6 @@
 import { Camera, Dumbbell, Home, MessageCircle, TrendingUp, type LucideIcon } from "lucide-react-native";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { colors, freshGreen, radii, shadows, spacing, typography } from "../theme";
+import { colors, freshGreen, spacing, typography } from "../theme";
 
 export type MainTab = "today" | "training" | "progress" | "coach";
 
@@ -12,13 +12,12 @@ const tabs: readonly { readonly id: MainTab; readonly label: string; readonly ic
 ];
 
 export function AppBottomNav({ activeTab, onSelect, onScan }: { readonly activeTab: MainTab; readonly onSelect: (tab: MainTab) => void; readonly onScan: () => void }) {
-  const quiet = activeTab !== "coach";
   return (
-    <View style={[styles.bar, quiet ? styles.quietBar : shadows.sheet]}>
+    <View style={[styles.bar, styles.quietBar]}>
       {tabs.slice(0, 2).map((tab) => <TabButton key={tab.id} tab={tab} active={activeTab === tab.id} onPress={() => onSelect(tab.id)} />)}
-      <TouchableOpacity style={quiet ? styles.tab : styles.scanButton} activeOpacity={0.86} onPress={onScan} accessibilityRole="button" accessibilityLabel="식사 사진 기록" accessibilityHint="카메라를 열어 음식 분석을 시작합니다">
-        <View style={quiet ? styles.quietScanIcon : undefined}><Camera color={freshGreen.onFill} size={quiet ? 18 : 22} strokeWidth={quiet ? 2 : 2.5} /></View>
-        <Text style={quiet ? [styles.tabLabel, styles.tabTextActive] : styles.scanLabel}>기록</Text>
+      <TouchableOpacity style={styles.tab} activeOpacity={0.86} onPress={onScan} accessibilityRole="button" accessibilityLabel="식사 사진 기록" accessibilityHint="카메라를 열어 음식 분석을 시작합니다">
+        <View style={styles.quietScanIcon}><Camera color={freshGreen.onFill} size={18} strokeWidth={2} /></View>
+        <Text style={[styles.tabLabel, styles.tabTextActive]}>기록</Text>
       </TouchableOpacity>
       {tabs.slice(2).map((tab) => <TabButton key={tab.id} tab={tab} active={activeTab === tab.id} onPress={() => onSelect(tab.id)} />)}
     </View>
@@ -42,7 +41,5 @@ const styles = StyleSheet.create({
   tab: { flex: 1, minWidth: 0, minHeight: 54, alignItems: "center", justifyContent: "center", gap: 2 },
   tabIcon: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   tabLabel: { color: colors.muted, ...typography.caption },
-  tabTextActive: { color: freshGreen.ink },
-  scanButton: { width: 56, minHeight: 58, flexShrink: 0, marginTop: -16, alignItems: "center", justifyContent: "center", borderColor: colors.surface, borderWidth: 4, borderRadius: radii.pill, backgroundColor: freshGreen.fill, ...shadows.floating },
-  scanLabel: { color: freshGreen.onFill, fontSize: 10, lineHeight: 13, fontWeight: "800" }
+  tabTextActive: { color: freshGreen.ink }
 });

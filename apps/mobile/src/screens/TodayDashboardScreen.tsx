@@ -37,7 +37,8 @@ export function TodayDashboardScreen({
   readonly onCaptureMeal: () => void;
   readonly onPickMeal: () => void;
   readonly onOpenSafety: () => void;
-  readonly onOpenPlan: () => void;
+  /** Absent where Pro is not offered (first iOS release). */
+  readonly onOpenPlan?: () => void;
   readonly onRepeatMeal: (mealLogId: string) => void;
   readonly onDeleteMeal: (mealLogId: string, mealName: string) => void;
   readonly status: RequestStatus;
@@ -146,7 +147,9 @@ export function TodayDashboardScreen({
 
         <View style={styles.settings}>
           <HomeLink icon={<ShieldCheck color={homeColors.brand} size={18} />} title="개인정보·안전" hint="저장과 분석 원칙 확인" onPress={onOpenSafety} />
-          <HomeLink icon={<CreditCard color={homeColors.brand} size={18} />} title="플랜·결제" hint="무료 베타와 Pro 준비 상태 확인" onPress={onOpenPlan} />
+          {onOpenPlan ? (
+            <HomeLink icon={<CreditCard color={homeColors.brand} size={18} />} title="플랜·결제" hint="무료 베타와 Pro 준비 상태 확인" onPress={onOpenPlan} />
+          ) : null}
         </View>
       </View>
     </ScrollView>

@@ -8,6 +8,7 @@ import { FlowStatusCard } from "../components/FlowStatusCard";
 import { MealPhotoFrame } from "../components/MealPhotoFrame";
 import { TrustBuddy } from "../components/TrustBuddy";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
+import { DAILY_ANALYSIS_LIMIT_CODE } from "../flow/scanToSaveErrors";
 import { scanPhotoSource } from "../mockData";
 import { colors, radii, shadows, spacing, typography } from "../theme";
 
@@ -18,7 +19,8 @@ export function AnalyzeEvidenceScreen({
   error,
   onClarify,
   onRetry,
-  onCancel
+  onCancel,
+  onOpenPlan
 }: {
   analysis?: AnalysisResult;
   photoSource?: ImageSourcePropType;
@@ -27,6 +29,7 @@ export function AnalyzeEvidenceScreen({
   onClarify: () => void;
   onRetry: () => void;
   onCancel: () => void;
+  onOpenPlan?: () => void;
 }) {
   const isLoading = status === "loading";
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -80,12 +83,17 @@ export function AnalyzeEvidenceScreen({
           <View style={[styles.scanCorner, styles.scanCornerBottomLeft]} />
           <View style={[styles.scanCorner, styles.scanCornerBottomRight]} />
           <Text style={styles.placeholderTitle}>식사 사진 준비 완료</Text>
-          <Text style={styles.placeholderBody}>FastAPI 분석 작업을 만들고 결과를 불러오는 중이에요.</Text>
+          <Text style={styles.placeholderBody}>사진을 분석하고 결과를 불러오는 중이에요.</Text>
         </View>
       )}
 
       {isLoading ? <FlowStatusCard title={loadingCopy.title} message={loadingCopy.message} /> : null}
-      {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
+      {error ? <FlowStatusCard error={withoutProMention(error, Boolean(onOpenPlan))} onRetry={onRetry} /> : null}
+      {error?.code === DAILY_ANALYSIS_LIMIT_CODE && onOpenPlan ? (
+        <TouchableOpacity activeOpacity={0.84} style={styles.planButton} onPress={onOpenPlan} accessibilityRole="button">
+          <Text style={styles.planButtonText}>Pro 알아보기</Text>
+        </TouchableOpacity>
+      ) : null}
 
       {analysis ? (
         <View style={styles.panel}>
@@ -115,6 +123,12 @@ export function AnalyzeEvidenceScreen({
       ) : null}
     </ScrollView>
   );
+}
+
+// Where Pro is not offered, the daily-limit notice must not point to an upgrade.
+function withoutProMention(error: FlowError, proOffered: boolean): FlowError {
+  if (proOffered || error.code !== DAILY_ANALYSIS_LIMIT_CODE) return error;
+  return { ...error, message: "오늘 무료 사진 분석을 모두 썼어요. 내일 0시부터 다시 분석할 수 있어요." };
 }
 
 function analysisLoadingCopy(elapsedSeconds: number): { title: string; message: string } {
@@ -280,6 +294,20 @@ const styles = StyleSheet.create({
   primaryButtonText: {
     color: colors.surface,
     textAlign: "center",
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: "800"
+  },
+  planButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 52,
+    borderRadius: radii.control,
+    backgroundColor: colors.leaf,
+    paddingHorizontal: spacing.lg
+  },
+  planButtonText: {
+    color: colors.surface,
     fontSize: 16,
     lineHeight: 21,
     fontWeight: "800"

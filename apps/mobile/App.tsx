@@ -5,9 +5,11 @@ import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity,
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ApiClientError, createCalAiApiClient, type BillingStatus } from "./src/api";
 import { createAnalyticsEventClient, createForegroundHeartbeat, type AnalyticsEventName, type AnalyticsProperties } from "./src/analytics";
+import { requestAppleAuthorizationCode, usesAppleSignIn } from "./src/auth/appleLogin";
 import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession";
 import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
+import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
@@ -46,6 +48,7 @@ export default function App() {
 }
 
 function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
+  const bodyPhotoEnabled = auth.enabled && process.env.EXPO_PUBLIC_BODY_PHOTO_ENABLED === "true";
   const [state, dispatch] = useReducer(scanToSaveReducer, undefined, createInitialScanToSaveState);
   const [appScreen, setAppScreen] = useState<AppScreen>("onboarding");
   const [onboardingStatus, setOnboardingStatus] = useState<RequestStatus>("idle");
@@ -74,6 +77,9 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [billingStatus, setBillingStatus] = useState<BillingStatus | undefined>(undefined);
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | undefined>(undefined);
+  const [proPackages, setProPackages] = useState<ProPackage[]>([]);
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
+  const [purchaseNotice, setPurchaseNotice] = useState<string | undefined>(undefined);
   const [privacyConsent, setPrivacyConsent] = useState<PrivacyConsentStatus>();
   const [privacyStatus, setPrivacyStatus] = useState<RequestStatus>("loading");
   const [privacyError, setPrivacyError] = useState<string>();
@@ -383,6 +389,26 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     });
   }, [state.analysis, state.screen, trackEvent]);
 
+  const purchaseUserId = auth.enabled ? auth.session?.user.id : undefined;
+
+  useEffect(() => {
+    if (!purchaseUserId) {
+      setProPackages([]);
+      void disconnectPurchases();
+    }
+  }, [purchaseUserId]);
+
+  const refreshBillingStatus = useCallback(async (): Promise<BillingStatus | undefined> => {
+    try {
+      const status = await apiClient.getBillingStatus();
+      setBillingStatus(status);
+      return status;
+    } catch (error: unknown) {
+      setBillingError(error instanceof ApiClientError ? error.userMessage : "플랜 상태를 불러오지 못했어요.");
+      return undefined;
+    }
+  }, [apiClient]);
+
   useEffect(() => {
     if (!healthConsentAccepted || appScreen !== "plan") {
       return;
@@ -390,48 +416,102 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     let isCurrent = true;
     setBillingLoading(true);
     setBillingError(undefined);
-    void apiClient
-      .getBillingStatus()
-      .then((status) => {
-        if (isCurrent) {
-          setBillingStatus(status);
+    setPurchaseNotice(undefined);
+    void (async () => {
+      const status = await refreshBillingStatus();
+      // Store products load only when the server can confirm the purchase afterwards.
+      if (isCurrent && status?.checkoutAvailable && !status.entitled && purchaseUserId && storePurchasesSupported()) {
+        try {
+          if (await connectPurchases(purchaseUserId)) {
+            const packages = await loadProPackages();
+            if (isCurrent) setProPackages(packages);
+          }
+        } catch {
+          if (isCurrent) setBillingError("Google Play 상품을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
         }
-      })
-      .catch((error: unknown) => {
-        if (isCurrent) {
-          setBillingError(error instanceof ApiClientError ? error.userMessage : "플랜 상태를 불러오지 못했어요.");
-        }
-      })
-      .finally(() => {
-        if (isCurrent) {
-          setBillingLoading(false);
-        }
-      });
+      }
+      if (isCurrent) setBillingLoading(false);
+    })();
     return () => {
       isCurrent = false;
     };
-  }, [apiClient, appScreen, healthConsentAccepted]);
+  }, [appScreen, healthConsentAccepted, purchaseUserId, refreshBillingStatus]);
+
+  const waitForProAccess = useCallback(async (): Promise<boolean> => {
+    // Pro opens after RevenueCat's webhook reaches the API, usually within seconds.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const status = await refreshBillingStatus();
+      if (status?.entitled) return true;
+      await delay(2000);
+    }
+    return false;
+  }, [refreshBillingStatus]);
+
+  const startProPurchase = useCallback(async (packageId: string) => {
+    if (purchaseBusy) return;
+    setPurchaseBusy(true);
+    setBillingError(undefined);
+    setPurchaseNotice(undefined);
+    trackEvent("checkout_started", "plan", { provider: "revenuecat" });
+    try {
+      const result = await purchaseProPackage(packageId);
+      if (result.kind === "failed") {
+        setBillingError(result.message);
+      } else if (result.kind === "purchased") {
+        setPurchaseNotice((await waitForProAccess())
+          ? "Pro가 시작됐어요."
+          : "결제는 완료됐어요. Pro 반영까지 조금 걸릴 수 있어요. 잠시 후 이 화면을 다시 열어 주세요.");
+      }
+    } finally {
+      setPurchaseBusy(false);
+    }
+  }, [purchaseBusy, trackEvent, waitForProAccess]);
+
+  const restoreProPurchase = useCallback(async () => {
+    if (purchaseBusy || !purchaseUserId) return;
+    setPurchaseBusy(true);
+    setBillingError(undefined);
+    setPurchaseNotice(undefined);
+    try {
+      await connectPurchases(purchaseUserId);
+      await restoreProPurchases();
+      setPurchaseNotice((await waitForProAccess()) ? "구매 내역을 복원했어요." : "복원할 Pro 구독을 찾지 못했어요.");
+    } catch {
+      setBillingError("구매 내역을 복원하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setPurchaseBusy(false);
+    }
+  }, [purchaseBusy, purchaseUserId, waitForProAccess]);
+
+  // A token refresh recreates apiClient; that must not resend an upload or a quota-counted analysis request.
+  const startedScanRequestId = useRef<number | undefined>(undefined);
+  const liveScanRequestId = useRef<number | undefined>(undefined);
+  liveScanRequestId.current = healthConsentAccepted ? state.pendingCommand?.requestId : undefined;
 
   useEffect(() => {
     const command = state.pendingCommand;
     if (!healthConsentAccepted || !command) {
       return;
     }
-
-    let isCurrent = true;
+    if (startedScanRequestId.current === command.requestId) {
+      return;
+    }
+    startedScanRequestId.current = command.requestId;
+    const requestId = command.requestId;
+    const isCurrent = () => liveScanRequestId.current === requestId;
 
     async function runCommand(activeCommand: ScanToSaveCommand) {
       try {
         if (activeCommand.type === "FETCH_ANALYSIS_JOB" && activeCommand.delayMs && activeCommand.delayMs > 0) {
           await delay(activeCommand.delayMs);
-          if (!isCurrent) {
+          if (!isCurrent()) {
             return;
           }
         }
         switch (activeCommand.type) {
           case "UPLOAD_IMAGE": {
             const uploaded = await uploadImageToStorage(activeCommand, apiClient);
-            if (isCurrent) {
+            if (isCurrent()) {
               dispatch({ type: "IMAGE_UPLOADED", imageUploadId: uploaded.imageUploadId });
             }
             return;
@@ -443,14 +523,14 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               profileId,
               mealType: activeCommand.mealType
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               dispatch({ type: "ANALYSIS_JOB_CREATED", analysisJobId: created.analysisJobId });
             }
             return;
           }
           case "FETCH_ANALYSIS_JOB": {
             const job = await apiClient.getAnalysisJob(activeCommand.jobId);
-            if (isCurrent) {
+            if (isCurrent()) {
               if ((job.status === "completed" || job.status === "needs_clarification") && job.result) {
                 trackEvent("analysis_completed", "analyzing", { status: job.status });
               }
@@ -464,7 +544,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               questionKey: activeCommand.questionKey,
               value: activeCommand.value
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               trackEvent("clarification_answered", "clarifying");
               dispatch({ type: "CLARIFICATION_SUBMITTED", analysis: clarified.result, rangeNarrowing: clarified.rangeNarrowing });
             }
@@ -479,7 +559,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               profileId,
               loggedOn: todayIso()
             });
-            if (isCurrent) {
+            if (isCurrent()) {
               trackEvent("meal_saved", "review");
               setCoachDashboard((current) => mergeSavedMealDashboard(current, impact));
               dispatch({ type: "MEAL_SAVED", impact });
@@ -488,7 +568,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           }
         }
       } catch (error) {
-        if (!isCurrent) {
+        if (!isCurrent()) {
           return;
         }
         if (["CREATE_ANALYSIS_JOB", "FETCH_ANALYSIS_JOB"].includes(activeCommand.type)) {
@@ -510,10 +590,6 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     }
 
     void runCommand(command);
-
-    return () => {
-      isCurrent = false;
-    };
   }, [apiClient, profileId, state.pendingCommand, trackEvent, healthConsentAccepted]);
 
   useEffect(() => {
@@ -873,13 +949,33 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     if (!auth.session || deletionStatus === "loading" || accountDeleted) return;
     setDeletionStatus("loading");
     setDeletionError(undefined);
+    let appleAuthorizationCode: string | undefined;
+    if (Platform.OS === "ios" && usesAppleSignIn(auth.session)) {
+      // Apple requires revoking the Sign in with Apple grant, so confirm with Apple first.
+      let code: string;
+      try {
+        code = await requestAppleAuthorizationCode();
+      } catch {
+        if (!privacyAccess.current.active) return;
+        setDeletionStatus("error");
+        setDeletionError("Apple 확인을 완료하지 못했어요. 잠시 후 계정 탈퇴를 다시 시도해 주세요.");
+        return;
+      }
+      if (!privacyAccess.current.active) return;
+      if (code === "cancelled") {
+        setDeletionStatus("idle");
+        setDeletionError("Apple 확인을 취소해서 계정 탈퇴를 진행하지 않았어요.");
+        return;
+      }
+      appleAuthorizationCode = code;
+    }
     privacyAccess.current.analytics = false;
     setAnalyticsSuspended(true);
     let result: Awaited<ReturnType<typeof apiClient.deleteAccount>>;
     try {
       await analyticsClient.clearSession().catch(() => undefined);
       if (!privacyAccess.current.active) return;
-      result = await apiClient.deleteAccount();
+      result = await apiClient.deleteAccount({ appleAuthorizationCode });
     } catch (error) {
       if (!privacyAccess.current.active) return;
       setDeletionStatus("error");
@@ -973,6 +1069,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           loading={auth.loading}
           error={auth.error}
           onKakaoLogin={() => void auth.signInWithKakao()}
+          onAppleLogin={auth.appleAvailable ? () => void auth.signInWithApple() : undefined}
           onEmailLogin={auth.signInWithEmail}
         />
       </SafeAreaView>
@@ -1006,6 +1103,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         onChangeAnalytics={(enabled) => void savePrivacyConsent(enabled)}
         onRevokeHealth={() => void savePrivacyConsent(false, false)}
         onRetryConsent={retryPrivacyConsent}
+        bodyPhotoEnabled={bodyPhotoEnabled}
       />
     </View></SafeAreaView>;
   }
@@ -1017,6 +1115,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         onSubmit={(analyticsConsent) => void savePrivacyConsent(analyticsConsent)}
         onRetry={retryPrivacyConsent}
         onManage={() => setAppScreen("safety")}
+        bodyPhotoEnabled={bodyPhotoEnabled}
         onSignOut={auth.enabled ? () => void signOut() : undefined} />
     </SafeAreaView>;
   }
@@ -1123,14 +1222,19 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       {state.screen === "today" && appScreen === "plan" ? (
         <PlanScreen
           onBack={() => setAppScreen("today")}
-          configured={billingStatus?.checkoutAvailable ?? false}
+          configured={(billingStatus?.checkoutAvailable ?? false) && proPackages.length > 0}
+          entitled={billingStatus?.entitled ?? false}
+          periodEnd={billingStatus?.currentPeriodEnd}
+          packages={proPackages}
           loading={billingLoading}
+          busy={purchaseBusy}
           error={billingError}
+          notice={purchaseNotice}
           statusMessage={billingStatus?.message}
-          onCheckout={() => {
-            trackEvent("checkout_started", "plan", { provider: billingStatus?.provider ?? "unconfigured" });
-            Alert.alert("결제 준비 중", "안전한 주문 생성과 결제 결과 확인을 연결한 뒤 Pro 결제를 열 예정이에요.");
-          }}
+          dailyAnalysisLimit={billingStatus?.dailyAnalysisLimit}
+          dailyAnalysesUsed={billingStatus?.dailyAnalysesUsed}
+          onPurchase={(packageId) => void startProPurchase(packageId)}
+          onRestore={purchaseUserId && storePurchasesSupported() ? () => void restoreProPurchase() : undefined}
         />
       ) : null}
       {state.screen === "today" && appScreen === "today" ? (
@@ -1144,7 +1248,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
             void startScanFromLibrary();
           }}
           onOpenSafety={() => setAppScreen("safety")}
-          onOpenPlan={() => setAppScreen("plan")}
+          onOpenPlan={proPlanOffered() ? () => setAppScreen("plan") : undefined}
           status={coachStatus}
           error={coachError}
           onRepeatMeal={(mealLogId) => void repeatMeal(mealLogId)}
@@ -1162,7 +1266,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           latestBodyCheckIn={latestBodyCheckIn}
           status={coachStatus}
           error={coachError}
-          bodyPhotoEnabled={auth.enabled && process.env.EXPO_PUBLIC_BODY_PHOTO_ENABLED === "true"}
+          bodyPhotoEnabled={bodyPhotoEnabled}
           onOpenSafety={() => setAppScreen("safety")}
           onLogWeight={(weightKg) => void logWeight(weightKg)}
           onLogWellness={(input) => void logWellness(input)}
@@ -1180,6 +1284,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           onClarify={() => dispatch({ type: "OPEN_CLARIFICATION" })}
           onRetry={() => dispatch({ type: "RETRY_LAST" })}
           onCancel={() => dispatch({ type: "RETURN_DASHBOARD" })}
+          onOpenPlan={proPlanOffered() ? () => {
+            dispatch({ type: "RETURN_DASHBOARD" });
+            setAppScreen("plan");
+          } : undefined}
         />
       ) : null}
       {state.screen === "clarifying" && state.analysis ? (

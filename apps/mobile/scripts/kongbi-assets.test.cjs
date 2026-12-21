@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, "../assets/mascot");
 const poses = ["welcome", "meal", "analysis", "workout", "progress", "coach", "celebrate"];
 
 for (const pose of poses) {
-  test(`Kongbi ${pose} is a bounded, nonblank transparent production PNG`, async () => {
+  test(`Malcha ${pose} is a bounded, nonblank transparent production PNG`, async () => {
     const file = path.join(root, `mascot-${pose}.png`);
     const image = await Jimp.read(file);
     assert.equal(image.bitmap.width, 512);

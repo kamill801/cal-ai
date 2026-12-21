@@ -12,14 +12,16 @@ export interface FlowError {
   status?: number;
 }
 
+export const DAILY_ANALYSIS_LIMIT_CODE = "daily_analysis_limit_reached";
+
 export function titleForApiError(kind: ClientErrorKind, code?: string): string {
   switch (kind) {
     case "network":
-      return "API 서버에 연결할 수 없어요";
+      return "서버에 연결할 수 없어요";
     case "provider":
       return titleForProviderError(code);
     case "validation":
-      return "요청 형식을 확인해 주세요";
+      return code === DAILY_ANALYSIS_LIMIT_CODE ? "오늘 무료 사진 분석을 모두 썼어요" : "요청 형식을 확인해 주세요";
     case "not_found":
       return "결과를 찾을 수 없어요";
     case "server":

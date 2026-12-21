@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 
 const ts = createRequire(import.meta.url)("typescript");
-function screen(name) {
+function screen(name, overrides = {}) {
   const source = ts.createSourceFile(`${name}.tsx`, readFileSync(new URL(`../src/screens/${name}.tsx`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const imports = source.statements.filter(ts.isImportDeclaration);
   const names = imports.flatMap((node) => node.importClause?.namedBindings?.elements?.filter((element) => !element.isTypeOnly).map((element) => element.name.text) ?? []);
@@ -18,6 +18,7 @@ function screen(name) {
     useState: (initial) => [initial, () => {}], useEffect() {},
     StyleSheet: { create: (style) => style }, confidenceLabelText: (label) => label,
     initialDashboard: { meals: [] },
+    ...overrides,
   };
   const code = ts.transpileModule(source.statements.filter((node) => !ts.isImportDeclaration(node)).map((node) => node.getText(source)).join("\n"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   runInNewContext(code, context);
@@ -57,4 +58,34 @@ test("home renders saved calories and meals even while a later refresh reports a
   assert.match(text(tree), /1,450/);
   assert.match(text(tree), /550/);
   assert.ok(nodes(tree).some((node) => node.props.meal?.id === "saved-meal"));
+});
+
+const LIMIT = "daily_analysis_limit_reached";
+const limitError = { kind: "validation", title: "오늘 무료 사진 분석을 모두 썼어요", message: "오늘 무료 사진 분석 2회를 모두 썼어요. 내일 다시 이용하거나 Pro로 제한 없이 분석할 수 있어요.", code: LIMIT, retryable: false };
+
+test("home shows the plan link only where Pro is offered", () => {
+  const Home = screen("TodayDashboardScreen");
+  const nutrition = { target: { caloriesKcal: 2000, proteinG: 130, carbsG: 240, fatG: 60 }, consumed: summary, remaining: { caloriesKcal: 1450, proteinG: 96, carbsG: 186, fatG: 38 }, guidance: "다음 식사 안내" };
+  const props = { dashboard: { meals: [] }, coachDashboard: { date: "2026-12-16", nutrition, meals: [], nextAction: { title: "기록했어요", detail: "다음 식사 안내" } }, status: "success" };
+  const links = (tree) => nodes(tree).filter((node) => (node.type === "HomeLink" || node.type?.name === "HomeLink")).map((node) => node.props.title);
+  assert.ok(links(Home({ ...props, onOpenPlan: () => {} })).includes("플랜·결제"));
+  assert.ok(!links(Home(props)).includes("플랜·결제"));
+});
+
+test("daily limit offers Pro only where it can be bought, and never mentions Pro otherwise", () => {
+  const Analyze = screen("AnalyzeEvidenceScreen", { DAILY_ANALYSIS_LIMIT_CODE: LIMIT });
+  const base = { status: "error", error: limitError, onClarify() {}, onRetry() {}, onCancel() {} };
+  const card = (tree) => nodes(tree).find((node) => node.type === "FlowStatusCard");
+
+  const offered = Analyze({ ...base, onOpenPlan: () => {} });
+  assert.match(text(offered), /Pro 알아보기/);
+  assert.equal(card(offered).props.error.message, limitError.message);
+
+  const free = Analyze(base);
+  assert.doesNotMatch(text(free), /Pro/);
+  assert.doesNotMatch(card(free).props.error.message, /Pro/);
+  assert.match(card(free).props.error.message, /내일 0시부터 다시 분석/);
+
+  const other = { ...limitError, code: "analysis_provider_unavailable", message: "다른 오류" };
+  assert.equal(card(Analyze({ ...base, error: other })).props.error.message, "다른 오류");
 });

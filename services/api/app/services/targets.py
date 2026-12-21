@@ -32,12 +32,14 @@ def calculate_initial_target(profile: OnboardingRequest) -> tuple[NutritionTarge
     if profile.target_weight_kg is not None:
         delta = profile.target_weight_kg - profile.current_weight_kg
         if profile.goal_type == GoalType.lose and delta > 0:
-            warnings.append("감량 목표와 목표 체중 방향이 맞지 않아 초기 목표를 보수적으로 계산했어요.")
+            warnings.append("감량 목표인데 목표 체중이 현재보다 높아요. 목표 체중을 다시 확인해 주세요.")
         if profile.goal_type == GoalType.gain and delta < 0:
-            warnings.append("증량 목표와 목표 체중 방향이 맞지 않아 초기 목표를 보수적으로 계산했어요.")
+            warnings.append("증량 목표인데 목표 체중이 현재보다 낮아요. 목표 체중을 다시 확인해 주세요.")
 
     protein_factor = 1.8 if profile.training_frequency in {"3-4", "5+"} else 1.6
-    protein_g = int(round(profile.current_weight_kg * protein_factor))
+    # Keep protein at most 35% of calories so the macros always add up to the calorie target,
+    # even for heavier bodies on a low target.
+    protein_g = int(round(min(profile.current_weight_kg * protein_factor, calories * 0.35 / 4)))
     fat_g = int(round(max(45, calories * 0.27 / 9)))
     carbs_g = int(round(max(80, (calories - protein_g * 4 - fat_g * 9) / 4)))
 
