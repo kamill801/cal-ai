@@ -11,6 +11,7 @@ import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
 import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
+import { mealTypeForTime } from "./src/flow/mealTypeForTime";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
 import { captureMealImageWithCamera, pickMealImageFromLibrary, type MealImagePickerResult } from "./src/media/mealImagePicker";
@@ -512,7 +513,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           case "UPLOAD_IMAGE": {
             const uploaded = await uploadImageToStorage(activeCommand, apiClient);
             if (isCurrent()) {
-              dispatch({ type: "IMAGE_UPLOADED", imageUploadId: uploaded.imageUploadId });
+              dispatch({ type: "IMAGE_UPLOADED", imageUploadId: uploaded.imageUploadId, mealType: mealTypeForTime(new Date()) });
             }
             return;
           }

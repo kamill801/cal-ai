@@ -5,7 +5,7 @@ import json
 import os
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -22,7 +22,7 @@ from app.services.auth import AuthenticatedUser
 from app.services.coach_repository import get_coach_repository
 from app.schemas import ImageUploadRequest
 from app.services.image_retention import cleanup_expired_image_uploads
-from app.services.persistence import PersistenceError, get_persistence_repository
+from app.services.persistence import PersistenceError, PostgresPersistenceRepository, get_persistence_repository
 from app.services.storage import StorageConfigurationError
 from test_account_deletion import (
     FOREIGN, ONBOARDING, OWNER, admin, client, delete, headers, job, profile, upload,
@@ -289,3 +289,18 @@ def test_real_postgres_known_underage_guard_preserves_profiles_and_account_acces
     assert repository.get_account_deletion_stage(OWNER) is None
     assert repository.get_account_deletion_stage(FOREIGN) is None
     assert not admin.calls
+
+
+def test_servers_waking_together_do_not_deadlock_on_schema_setup(postgres):
+    _, dsn = postgres
+    servers = 5
+
+    def wake(barrier):
+        barrier.wait()
+        PostgresPersistenceRepository(dsn)
+
+    with ThreadPoolExecutor(servers) as pool:
+        for _ in range(3):
+            barrier = Barrier(servers)
+            for started in [pool.submit(wake, barrier) for _ in range(servers)]:
+                started.result(timeout=20)

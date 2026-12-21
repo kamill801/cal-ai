@@ -950,6 +950,8 @@ def test_postgres_schema_guards_and_checkpoint_sql_are_server_side(monkeypatch):
     repo.mark_account_deletion_object_swept(OWNER, "image-fixture", lease_token="lease-fixture")
     sql = "\n".join(statement for statement, _ in statements)
     assert "create table if not exists account_deletions" in sql
+    first_ddl = next(i for i, (statement, _) in enumerate(statements) if "create table" in statement)
+    assert statements[first_ddl - 1][0] == PostgresPersistenceRepository._account_schema_lock
     assert "lock table coach_profiles in share row exclusive mode" in sql
     assert "security invoker" in sql and "security definer" not in sql
     assert "revoke all on account_deletions from authenticated" in sql

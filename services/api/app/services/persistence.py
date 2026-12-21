@@ -260,6 +260,7 @@ class AccountDeletionPersistence:
 
     _account_postgres = False
     _account_guard_version = 4
+    _account_schema_lock = "select pg_advisory_xact_lock(1480534353, 2)"
 
     def _account_clock(self, column: str, operator: str = ">") -> str:
         if self._account_postgres:
@@ -288,7 +289,7 @@ class AccountDeletionPersistence:
         with self._connection() as conn:
             self._account_transaction_limits(conn, 10)
             if self._account_postgres:
-                conn.execute("select pg_advisory_xact_lock(1480534353, 2)")
+                conn.execute(self._account_schema_lock)
             conn.execute(
                 "create table if not exists privacy_consents (owner_id text primary key, "
                 "policy_version text not null, health_data_consent integer not null, "
@@ -2221,6 +2222,9 @@ class PostgresPersistenceRepository(AccountDeletionPersistence):
             """,
         )
         with self._connection() as conn:
+            # Servers waking together run this DDL at once and deadlock without a shared queue.
+            self._account_transaction_limits(conn, 10)
+            conn.execute(self._account_schema_lock)
             for statement in self._account_worker_schema():
                 conn.execute(statement)
             for table in ("account_deletion_work", "account_deletion_objects", "account_deletion_schema",
