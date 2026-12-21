@@ -1,5 +1,6 @@
 import type { AnalysisJobViewModel, AnalysisResult, CoachDashboard, SavedImpactViewModel } from "@cal-ai/shared";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type ScanToSaveState, type SelectedMealImage } from "../flow/scanToSaveFlow";
+import { mealTypeForTime } from "../flow/mealTypeForTime";
 import { createSavedImpact, initialAnalysis } from "../mockData";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -12,8 +13,9 @@ function startAndCreateJob(): ScanToSaveState {
   const started = scanToSaveReducer(createInitialScanToSaveState(), { type: "START_SCAN", image: sampleImage });
   assert(started.pendingCommand?.type === "UPLOAD_IMAGE", "start creates image upload command");
   assert(started.pendingCommand.uri === sampleImage.uri, "upload command preserves selected image uri");
-  const uploaded = scanToSaveReducer(started, { type: "IMAGE_UPLOADED", imageUploadId: "image-upload-sample" });
+  const uploaded = scanToSaveReducer(started, { type: "IMAGE_UPLOADED", imageUploadId: "image-upload-sample", mealType: "dinner" });
   assert(uploaded.pendingCommand?.type === "CREATE_ANALYSIS_JOB", "uploaded image schedules analysis job command");
+  assert(uploaded.pendingCommand.mealType === "dinner", "analysis job keeps the meal type chosen at upload time");
   const created = scanToSaveReducer(uploaded, { type: "ANALYSIS_JOB_CREATED", analysisJobId: "mock-lunch-001" });
   assert(created.pendingCommand?.type === "FETCH_ANALYSIS_JOB", "created job schedules fetch");
   return created;
@@ -23,7 +25,17 @@ function queuedJob(): AnalysisJobViewModel {
   return { id: "mock-lunch-001", status: "queued" };
 }
 
+function expectMealTypeFollowsLocalTime(): void {
+  const cases = [[4, 59, "snack"], [5, 0, "breakfast"], [10, 59, "breakfast"], [11, 0, "lunch"], [14, 59, "lunch"], [15, 0, "snack"],
+    [16, 59, "snack"], [17, 0, "dinner"], [21, 59, "dinner"], [22, 0, "snack"], [0, 0, "snack"]] as const;
+  for (const [hour, minute, expected] of cases) {
+    const actual = mealTypeForTime(new Date(2026, 11, 21, hour, minute));
+    assert(actual === expected, `${hour}:${minute} is ${expected}, got ${actual}`);
+  }
+}
+
 export function runAsyncFlowSmoke(): void {
+  expectMealTypeFollowsLocalTime();
   const uploading = scanToSaveReducer(createInitialScanToSaveState(), { type: "START_SCAN", image: sampleImage });
   assert(uploading.selectedImageUri === sampleImage.uri, "selected image uri is stored for preview");
   const failedUpload = scanToSaveReducer(uploading, {

@@ -37,7 +37,7 @@ export interface ScanToSaveState {
 export type ScanToSaveAction =
   | { type: "START_SCAN"; image: SelectedMealImage }
   | { type: "APPLY_NUTRITION_TARGET"; target: NutritionTarget }
-  | { type: "IMAGE_UPLOADED"; imageUploadId: string }
+  | { type: "IMAGE_UPLOADED"; imageUploadId: string; mealType: MealType }
   | { type: "ANALYSIS_JOB_CREATED"; analysisJobId: string }
   | { type: "ANALYSIS_JOB_LOADED"; job: AnalysisJobViewModel }
   | { type: "OPEN_CLARIFICATION" }
@@ -90,7 +90,7 @@ export function scanToSaveReducer(state: ScanToSaveState, action: ScanToSaveActi
     case "IMAGE_UPLOADED":
       return withCommand(
         { ...state, screen: "analyzing", status: "loading", error: undefined, pendingCommand: undefined },
-        (requestId) => ({ type: "CREATE_ANALYSIS_JOB", requestId, imageUploadId: action.imageUploadId, mealType: "lunch" })
+        (requestId) => ({ type: "CREATE_ANALYSIS_JOB", requestId, imageUploadId: action.imageUploadId, mealType: action.mealType })
       );
     case "ANALYSIS_JOB_CREATED":
       return withCommand(

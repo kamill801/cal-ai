@@ -139,7 +139,7 @@ export interface CalAiApiClient {
     byteSize: number;
     etag?: string;
   }): Promise<ImageUploadViewModel>;
-  createAnalysisJob(input: { imageUploadId: string; profileId?: string; mealType?: MealType; optionalNote?: string }): Promise<{ analysisJobId: string; status: "queued" }>;
+  createAnalysisJob(input: { imageUploadId: string; profileId?: string; mealType: MealType; optionalNote?: string }): Promise<{ analysisJobId: string; status: "queued" }>;
   getAnalysisJob(jobId: string): Promise<AnalysisJobViewModel>;
   submitClarification(input: { jobId: string; questionKey: string; value: string }): Promise<{ result: AnalysisResult; rangeNarrowing?: RangeNarrowingResult }>;
   saveMealLog(input: { analysisJobId: string; resultId: string; clarificationValue: string; profileId?: string; loggedOn?: string; nutritionOverride?: MealNutritionOverride }): Promise<SavedImpactViewModel>;
@@ -171,16 +171,20 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
     if (!consent?.healthDataConsent) throw new ApiClientError({ code: "health_data_consent_required", status: 403, kind: "validation", message: "건강 기록 사용 안내를 확인하고 동의해 주세요." });
   };
   const call = async <T>(path: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {}): Promise<T> => {
-    if (path !== "/v1/privacy-consent" && options.method !== "DELETE") assertHealthConsent();
-    try {
-      return await request<T>(root, path, options, accessToken);
-    } catch (error) {
-      if (error instanceof ApiClientError && ["health_data_consent_required", "analytics_consent_required"].includes(error.code)) {
-        clearPrivacyConsent();
-        onConsentRequired?.();
+    const send = async (): Promise<T> => {
+      // Checked per attempt: consent can be withdrawn while a retry is waiting.
+      if (path !== "/v1/privacy-consent" && options.method !== "DELETE") assertHealthConsent();
+      try {
+        return await request<T>(root, path, options, accessToken);
+      } catch (error) {
+        if (error instanceof ApiClientError && ["health_data_consent_required", "analytics_consent_required"].includes(error.code)) {
+          clearPrivacyConsent();
+          onConsentRequired?.();
+        }
+        throw error;
       }
-      throw error;
-    }
+    };
+    return (options.method ?? "GET") === "GET" ? retryReadOnce(send) : send();
   };
   const readConsent = async (options: { method?: "PUT"; body?: unknown } = {}): Promise<PrivacyConsentStatus> => {
     const generation = ++consentGeneration;
@@ -280,7 +284,7 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         body: {
           image_upload_id: input.imageUploadId,
           profile_id: input.profileId ?? null,
-          meal_type: input.mealType ?? "lunch",
+          meal_type: input.mealType,
           optional_note: input.optionalNote ?? null
         }
       });
@@ -457,6 +461,20 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
       throw new ApiClientError({ code: "account_deletion_response_invalid", message: "삭제 상태를 확인하지 못했어요. 연결을 확인하고 다시 시도해 주세요.", retryable: true });
     }
   };
+}
+
+const READ_RETRY_DELAY_MS = 1000;
+
+/** Reads only: a write that reached the server before failing must not be sent twice. */
+async function retryReadOnce<T>(send: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    const temporary = error instanceof ApiClientError && error.retryable && (error.kind === "network" || (error.status ?? 0) >= 500);
+    if (!temporary) throw error;
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), READ_RETRY_DELAY_MS));
+    return send();
+  }
 }
 
 async function request<T>(root: string, path: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {}, accessToken?: string): Promise<T> {

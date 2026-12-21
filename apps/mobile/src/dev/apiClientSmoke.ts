@@ -575,7 +575,44 @@ async function expectSelfOnlyAccountDeletion(): Promise<void> {
   } finally { globalThis.fetch = originalFetch; }
 }
 
+async function expectOnlyReadsRetryOnce(): Promise<void> {
+  const originalFetch = globalThis.fetch;
+  const client = await consentedApiClient("https://api.example.test");
+  const calls: string[] = [];
+  const reply = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body } as Response);
+  const waking = { detail: { code: "account_state_unavailable", message: "잠시 후 다시 시도해 주세요.", retryable: true, kind: "server" } };
+  const outcome = async (run: () => Promise<unknown>, responses: Response[]): Promise<string> => {
+    calls.length = 0;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      calls.push(init?.method ?? "GET");
+      return responses[calls.length - 1];
+    }) as typeof fetch;
+    let result = "ok";
+    try { await run(); } catch (error) { result = error instanceof ApiClientError ? error.code : String(error); }
+    return `${result} after ${calls.length}`;
+  };
+  const read = () => client.getAuthenticatedProfile();
+  try {
+    if (await outcome(read, [reply(503, waking), reply(200, { profile_id: "profile-1" })]) !== "ok after 2") {
+      throw new Error("a read must recover when the server was only waking up");
+    }
+    if (await outcome(read, [reply(503, waking), reply(503, waking)]) !== "account_state_unavailable after 2") {
+      throw new Error("a read must stop after one retry");
+    }
+    if (await outcome(read, [reply(404, { detail: { ...waking.detail, code: "profile_not_found", retryable: false, kind: "not_found" } })]) !== "profile_not_found after 1") {
+      throw new Error("a permanent error must not be retried");
+    }
+    const write = () => client.createAnalysisJob({ imageUploadId: "upload-1", mealType: "dinner" });
+    if (await outcome(write, [reply(503, waking)]) !== "account_state_unavailable after 1") {
+      throw new Error("a write must never be sent twice");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 export async function runApiClientSmoke(): Promise<void> {
+  await expectOnlyReadsRetryOnce();
   await expectNetworkError();
   await expectAuthenticatedProfileMapsResponse();
   await expectOnboardingMapsResponse();
