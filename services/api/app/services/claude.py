@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 Connect = Callable[[str, float], "Anthropic"]
 
-DEFAULT_MODEL = "claude-opus-5-6"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 # When a safety check declines a request, the API answers it with the model Anthropic recommends instead.
 FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}

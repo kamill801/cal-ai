@@ -29,7 +29,7 @@ def failure(status: int, kind: str) -> httpx2.Response:
 
 def _message(content: list[dict], stop: str | None) -> dict:
     return {
-        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": content,
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-6", "content": content,
         "stop_reason": stop, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
     }
 

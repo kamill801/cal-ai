@@ -22,7 +22,7 @@ from fake_claude import PHOTO, FakeClaude, message, text
 
 def claude(*answers) -> tuple[ClaudeAnalysisProvider, FakeClaude]:
     fake = FakeClaude(*(answers or [message()]))
-    return ClaudeAnalysisProvider(api_key="test-key", model="claude-opus-5-6", connect=fake.connect), fake
+    return ClaudeAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6", connect=fake.connect), fake
 
 
 def meal(name: str = "연어 덮밥") -> dict:

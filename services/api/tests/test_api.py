@@ -739,7 +739,7 @@ def test_claude_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypat
       }
     }"""
     fake = FakeClaude(message(text(raw_result)))
-    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-opus-5-6", connect=fake.connect)
+    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6", connect=fake.connect)
     monkeypatch.setattr(api_main, "resolve_analysis_image_reference", lambda *args, **kwargs: PHOTO)
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: provider)
     upload_id = upload_demo_image("live-analysis-demo")
@@ -807,7 +807,7 @@ def test_claude_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypat
 
 
 def test_claude_provider_rejects_unknown_persisted_job(monkeypatch) -> None:
-    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-opus-5-6")
+    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6")
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: provider)
 
     response = client.get("/v1/analysis-jobs/claude-missing")

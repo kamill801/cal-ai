@@ -72,7 +72,7 @@ def test_clarification_rejects_an_answer_to_a_different_question(answer):
 def test_invalid_model_nutrition_is_not_a_saveable_result(mutate):
     data = model_result()
     mutate(data)
-    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-opus-5-6")
+    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-sonnet-5-6")
     with pytest.raises(StructuredOutputMalformedError):
         provider.parse_structured_output(json.dumps(data))
 
@@ -87,7 +87,7 @@ def journey(monkeypatch):
             return super()._answer(request)
 
     fake = Answers()
-    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-opus-5-6", connect=fake.connect)
+    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-sonnet-5-6", connect=fake.connect)
     monkeypatch.setattr(main, "resolve_analysis_image_reference", lambda *args, **kwargs: PHOTO)
     monkeypatch.setattr(main, "get_analysis_provider", lambda: provider)
     monkeypatch.setattr(main, "authenticate_bearer_token", lambda header: AuthenticatedUser(

@@ -17,7 +17,7 @@ _malcha_set_claude_key() {
   echo '키가 작동하는지 짧은 질문 하나로 확인하는 중이에요...'
   code="$(printf 'x-api-key: %s\n' "$key" | curl -sS -m 60 -o "$body" -w '%{http_code}' -H @- \
     -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
-    -d '{"model":"claude-opus-5-6","max_tokens":200,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"Reply with OK."}]}' \
+    -d '{"model":"claude-sonnet-5-6","max_tokens":200,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"Reply with OK."}]}' \
     https://api.anthropic.com/v1/messages)"
   if [ "$code" != 200 ]; then
     if grep -q 'credit balance' "$body"; then

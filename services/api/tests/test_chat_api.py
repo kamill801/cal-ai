@@ -235,7 +235,7 @@ def test_text_estimate_asks_when_unclear_and_has_a_daily_limit(profile_id: str, 
 
 def claude(*answers) -> tuple[ClaudeChatProvider, FakeClaude]:
     fake = FakeClaude(*answers)
-    return ClaudeChatProvider(api_key="k", model="claude-opus-5-6", connect=fake.connect), fake
+    return ClaudeChatProvider(api_key="k", model="claude-sonnet-5-6", connect=fake.connect), fake
 
 
 def run(provider: ClaudeChatProvider) -> list:
@@ -316,8 +316,8 @@ def test_claude_estimate_handles_food_unclear_text_and_bad_output() -> None:
 
 def test_chat_uses_the_same_settings_as_photos() -> None:
     base = {"AI_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"}
-    assert get_chat_provider(base)._model == "claude-opus-5-6"
-    assert get_chat_provider({**base, "ANTHROPIC_MODEL": "claude-sonnet-5-6"})._model == "claude-sonnet-5-6"
+    assert get_chat_provider(base)._model == "claude-sonnet-5-6"
+    assert get_chat_provider({**base, "ANTHROPIC_MODEL": "claude-opus-5-6"})._model == "claude-opus-5-6"
     with pytest.raises(AnalysisProviderConfigurationError):
         get_chat_provider({"AI_PROVIDER": "openai", "AI_PROVIDER_API_KEY": "k"})
 

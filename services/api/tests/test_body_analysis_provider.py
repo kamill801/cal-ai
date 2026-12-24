@@ -9,7 +9,7 @@ from fake_claude import PHOTO, FakeClaude, message, text
 
 def claude(output: object) -> tuple[ClaudeBodyAnalysisProvider, FakeClaude]:
     fake = FakeClaude(message(text(output)))
-    return ClaudeBodyAnalysisProvider(api_key="test-key", model="claude-opus-5-6", connect=fake.connect), fake
+    return ClaudeBodyAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6", connect=fake.connect), fake
 
 
 def valid_body_analysis() -> dict[str, object]:
@@ -37,7 +37,7 @@ def test_body_request_is_structured_and_safety_bounded() -> None:
     provider, fake = claude(valid_body_analysis())
     result = provider.analyze(image_reference=PHOTO, view="front", has_previous=True)
 
-    assert (result.provider, provider.name, provider.model_name) == ("anthropic", "anthropic", "claude-opus-5-6")
+    assert (result.provider, provider.name, provider.model_name) == ("anthropic", "anthropic", "claude-sonnet-5-6")
     sent = fake.sent[0]
     assert sent["output_config"]["format"]["type"] == "json_schema"
     assert sent["messages"][0]["content"][0]["type"] == "image"

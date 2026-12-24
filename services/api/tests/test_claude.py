@@ -21,14 +21,14 @@ SCHEMA = _strict_object({"amount": {"type": "integer", "minimum": 0}})
 def ask(fake: FakeClaude, seconds: float = 30) -> str:
     with fake.connect("test-key", seconds) as client:
         return claude.ask_json(
-            client, model="claude-opus-5-6", deadline=time.monotonic() + seconds, system="rules", content="데이터",
+            client, model="claude-sonnet-5-6", deadline=time.monotonic() + seconds, system="rules", content="데이터",
             schema=SCHEMA, effort="low", max_tokens=100, user_id="hashed",
         )
 
 
 def test_settings_use_the_default_model_and_reject_missing_or_misplaced_keys() -> None:
-    assert claude.claude_settings({"ANTHROPIC_API_KEY": " key\n"}) == ("key", "claude-opus-5-6")
-    assert claude.claude_settings({"ANTHROPIC_API_KEY": "key", "ANTHROPIC_MODEL": "claude-sonnet-5-6"})[1] == "claude-sonnet-5-6"
+    assert claude.claude_settings({"ANTHROPIC_API_KEY": " key\n"}) == ("key", "claude-sonnet-5-6")
+    assert claude.claude_settings({"ANTHROPIC_API_KEY": "key", "ANTHROPIC_MODEL": "claude-opus-5-6"})[1] == "claude-opus-5-6"
     for env, problem in [({}, "claude_api_key_missing"), ({"ANTHROPIC_API_KEY": "key", "ANTHROPIC_MODEL": "sk-ant-secret"}, "claude_model_invalid")]:
         with pytest.raises(AnalysisProviderConfigurationError) as raised:
             claude.claude_settings(env)
@@ -39,7 +39,7 @@ def test_request_asks_for_strict_json_with_a_fallback_and_no_plain_identity() ->
     fake = FakeClaude(message(text("생각"), text({"amount": 3})))
     assert json.loads(ask(fake)) == {"amount": 3}
     sent = fake.sent[0]
-    assert (sent["model"], sent["fallbacks"], sent["metadata"]) == ("claude-opus-5-6", "default", {"user_id": "hashed"})
+    assert (sent["model"], sent["fallbacks"], sent["metadata"]) == ("claude-sonnet-5-6", "default", {"user_id": "hashed"})
     assert "server-side-fallback-2026-07-01" in fake.headers[0]["anthropic-beta"] and fake.headers[0]["authorization"] == "Bearer test-key"
     # The API rejects number limits in a schema, so the SDK has to have moved them into the description.
     assert sent["output_config"]["effort"] == "low" and '"minimum"' not in json.dumps(sent["output_config"]["format"])
