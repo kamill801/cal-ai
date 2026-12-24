@@ -13,7 +13,7 @@ const shared = resolve(root, "packages/shared/src/index.ts");
 
 function moduleFrom(file, overrides = {}, append = "") {
   const exports = {};
-  const context = { exports, React: overrides.react, process: { env: {} }, Date, Math, JSON, Promise, setInterval, clearInterval,
+  const context = { exports, React: overrides.react, process: { env: {} }, Date, Math, JSON, Promise, setInterval: (...args) => setInterval(...args).unref(), clearInterval,
     require(id) {
       if (id in overrides) return overrides[id];
       if (id === "@cal-ai/shared") return moduleFrom(shared);
@@ -247,6 +247,25 @@ test("consent UI starts unchecked, permits health without analytics, exposes man
   assert.ok(nodes(tree).find((node) => node.props.onPress === props.onRetry));
 });
 
+test("the consent form is not shown before the server says whether the person agreed", () => {
+  const h = hooksHarness();
+  const screen = moduleFrom(resolve(mobile, "src/screens/PrivacyConsentScreen.tsx"), {
+    react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value } },
+    "lucide-react-native": { Check: "Check" }, "../components/TrustBuddy": { TrustBuddy: "TrustBuddy" }
+  });
+  const props = { onSubmit() {}, onManage() {}, onRetry() {}, onSignOut() {} };
+  for (const status of ["idle", "loading"]) {
+    const tree = h.render(screen.PrivacyConsentScreen, { ...props, status });
+    assert.ok(nodes(tree).find((node) => node.props.accessibilityRole === "progressbar"));
+    assert.ok(!nodes(tree).some((node) => node.type === screen.ConsentCheckbox || node.props.accessibilityRole === "alert"));
+    assert.ok(nodes(tree).find((node) => node.props.onPress === props.onManage));
+  }
+  const failed = h.render(screen.PrivacyConsentScreen, { ...props, status: "error", error: "연결 오류" });
+  assert.ok(!nodes(failed).some((node) => node.type === screen.ConsentCheckbox));
+  assert.ok(nodes(failed).find((node) => node.props.accessibilityRole === "alert").children.includes("연결 오류"));
+  for (const action of [props.onRetry, props.onManage, props.onSignOut]) assert.ok(nodes(failed).find((node) => node.props.onPress === action));
+});
+
 function appHarness(initialStatus, deletionIntent = false) {
   const h = hooksHarness();
   const calls = { health: 0, events: 0, heartbeat: 0, clears: 0, puts: [], deletion: 0, profileDeletion: [], profileClears: 0, signOut: 0, photoPicker: [] };
@@ -257,12 +276,18 @@ function appHarness(initialStatus, deletionIntent = false) {
   let clearProfile = async () => {};
   let storedProfileId;
   let accountResult = { status: "pending" };
+  let clients = 0;
+  let foreground;
+  const repeats = [];
+  let repeat = async () => {};
   const healthData = async (value) => { calls.health += 1; return value; };
+  const messages = [];
   const api = {
     getPrivacyConsent: () => readStatus(), updatePrivacyConsent: async (input) => { calls.puts.push(input); return writeStatus(input); }, clearPrivacyConsent() {},
     getAuthenticatedProfile: () => healthData({ profileId: storedProfileId ?? null }),
     getCoachDashboard: () => healthData({}), getProgress: () => healthData({ bodyCheckIns: [] }),
-    getWeeklyCoach: () => healthData({}), getWorkoutPlan: () => healthData({}), getWorkoutHistory: () => healthData({}),
+    getWeeklyCoach: () => healthData({}), getWorkoutPlan: () => healthData({}), getWorkoutHistory: () => healthData({}), getNutritionTrend: () => healthData({ days: [] }),
+    repeatMealLog: async (...input) => { repeats.push(input); return repeat(); },
     createOnboarding: async () => { calls.health += 1; return {}; },
     deleteProfile: async (profileId) => { calls.profileDeletion.push(profileId); },
     deleteAccount: async () => { calls.deletion += 1; return accountResult; }
@@ -270,10 +295,12 @@ function appHarness(initialStatus, deletionIntent = false) {
   const analytics = { trackEvent: async () => { calls.events += 1; }, clearSession: async () => { calls.clears += 1; await clearSession(); } };
   const apiExports = moduleFrom(resolve(mobile, "src/api/client.ts"));
   const overrides = {
-    react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value }, Platform: { OS: "web" }, Alert: {}, useWindowDimensions: () => ({ width: 390, height: 844 }) },
-    "expo-status-bar": { StatusBar: "StatusBar" },
+    react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value }, Platform: { OS: "web" }, Alert: {}, AppState: { addEventListener: (_name, listener) => { foreground = listener; return { remove() {} }; } }, useWindowDimensions: () => ({ width: 390, height: 844 }) },
+    "expo-status-bar": { StatusBar: "StatusBar" }, "expo/fetch": { fetch: async () => { throw new Error("no stream in tests"); } },
+    "./src/components/ui": { confirmAction() {}, showMessage: (title) => messages.push(title) },
+    "./src/session/workoutDraftStore": { createWorkoutDraftStore: () => ({}), clearWorkoutDraft: async () => {} },
     "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView" },
-    "./src/api": { ...apiExports, createCalAiApiClient: () => api },
+    "./src/api": { ...apiExports, createCalAiApiClient: (_url, accessToken) => { clients += 1; api.accessToken = accessToken; return api; } },
     "./src/analytics": { createAnalyticsEventClient: () => analytics, createForegroundHeartbeat: () => ({ start() { calls.heartbeat += 1; }, stop() {} }) },
     "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {},
     "./src/auth/appleLogin": { usesAppleSignIn: () => false, requestAppleAuthorizationCode: async () => "cancelled" },
@@ -285,10 +312,10 @@ function appHarness(initialStatus, deletionIntent = false) {
     "./src/session/profileSession": { loadProfileId: async () => storedProfileId, clearProfileId: async () => { calls.profileClears += 1; await clearProfile(); }, saveProfileId: async () => {} },
     "./src/session/accountDeletionIntent": { readWebAccountDeletionIntent: () => deletionIntent, dismissWebAccountDeletionIntent() {} }
   };
-  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "MealPhotoConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "WeeklyCoachScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
+  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "MealPhotoConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "CoachScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
   overrides["./src/components/AppBottomNav"] = { AppBottomNav: "AppBottomNav" };
   const { OwnerApp } = moduleFrom(resolve(mobile, "App.tsx"), overrides, "\nexport { OwnerApp };\n");
-  const props = { auth: { ready: true, enabled: true, session: { access_token: "a", user: { id: "a" } }, signOut: async () => { calls.signOut += 1; return true; } }, scope: "user:a" };
+  const props = { auth: { ready: true, enabled: true, session: { access_token: "a", user: { id: "a" } }, currentSession: async () => props.auth.session, signOut: async () => { calls.signOut += 1; return true; } }, scope: "user:a" };
   let tree;
   async function flush() {
     for (let iteration = 0; iteration < 15; iteration += 1) {
@@ -299,7 +326,7 @@ function appHarness(initialStatus, deletionIntent = false) {
     }
     throw new Error("App did not settle");
   }
-  return { calls, flush, props, ApiClientError: apiExports.ApiClientError, unmount: h.unmount,
+  return { calls, flush, props, api, repeats, messages, clients: () => clients, comeBack: () => foreground("active"), repeat: (callback) => { repeat = callback; }, ApiClientError: apiExports.ApiClientError, unmount: h.unmount,
     component: (name) => nodes(tree).find((node) => node.type === name),
     cleanup: (callback) => { clearSession = callback; },
     profileCleanup: (callback) => { clearProfile = callback; },
@@ -576,4 +603,120 @@ test("confirmed account deletion survives profile cache cleanup failure and stil
   assert.equal(h.calls.signOut, 1);
   assert.equal(h.calls.events + h.calls.heartbeat, before);
   assert.equal(h.component("OnboardingScreen"), undefined);
+});
+
+test("a renewed sign-in keeps the screen, the consent and the client, and only changes the token that is sent", async () => {
+  const h = appHarness(clientStatus(true));
+  h.profile("owner");
+  await h.flush();
+  h.component("AppBottomNav").props.onSelect("training");
+  await h.flush();
+  const reads = h.calls.health;
+  assert.equal(await h.api.accessToken(), "a");
+  h.props.auth = { ...h.props.auth, session: { access_token: "renewed", user: { id: "a" } } };
+  h.props.auth.currentSession = async () => h.props.auth.session;
+  await h.flush();
+  assert.equal(h.component("AppBottomNav").props.activeTab, "training");
+  assert.ok(!h.component("PrivacyConsentScreen"));
+  assert.equal(h.calls.health, reads, "nothing is read again");
+  assert.equal(h.clients(), 1);
+  assert.equal(await h.api.accessToken(), "renewed");
+  h.props.auth.currentSession = async () => ({ access_token: "someone-else", user: { id: "b" } });
+  await h.flush();
+  assert.equal(await h.api.accessToken(), undefined, "a client never sends another person's token");
+});
+
+test("the API client asks for the token on every request", async () => {
+  const sent = [];
+  const { createCalAiApiClient } = moduleFrom(resolve(mobile, "src/api/client.ts"), {
+    fetch: async (_url, init) => { sent.push(init.headers.Authorization); return response(status(true)); }
+  });
+  const tokens = ["first", "second"];
+  const client = createCalAiApiClient("https://fixture.invalid", async () => tokens.shift());
+  await client.getPrivacyConsent();
+  await client.getAuthenticatedProfile();
+  assert.deepEqual(sent, ["Bearer first", "Bearer second"]);
+});
+
+test("opening privacy settings keeps the answers being typed and a running workout", async () => {
+  const h = appHarness(clientStatus(true));
+  const tree = await h.flush();
+  assert.ok(h.component("OnboardingScreen"));
+  nodes(tree).find((node) => node.type === "TouchableOpacity" && node.children.flat(Infinity).some((child) => child?.children?.includes("개인정보와 계정 관리"))).props.onPress();
+  await h.flush();
+  assert.ok(h.component("SafetyPrivacyScreen"));
+  assert.ok(h.component("OnboardingScreen"), "the form stays mounted under the page");
+
+  const owner = appHarness(clientStatus(true));
+  owner.profile("owner");
+  await owner.flush();
+  owner.component("TodayDashboardScreen").props.onOpenSafety();
+  await owner.flush();
+  assert.ok(owner.component("SafetyPrivacyScreen"));
+  assert.equal(owner.component("TrainingScreen").props.visible, false);
+  assert.ok(!owner.component("AppBottomNav"));
+  owner.component("SafetyPrivacyScreen").props.onBack();
+  await owner.flush();
+  assert.ok(owner.component("TodayDashboardScreen"));
+});
+
+test("eating a meal again keeps one key until it is saved, and says so when another day is open", async () => {
+  const h = appHarness(clientStatus(true));
+  h.profile("owner");
+  await h.flush();
+  h.repeat(async () => { throw new h.ApiClientError({ message: "연결 오류", kind: "network", retryable: true }); });
+  h.component("TodayDashboardScreen").props.onRepeatMeal("meal-1");
+  await h.flush();
+  assert.equal(h.component("TodayDashboardScreen").props.error.title, "식사를 기록하지 못했어요");
+  assert.equal(h.component("TodayDashboardScreen").props.error.retryable, false);
+  h.repeat(async () => {});
+  const { diary } = h.component("TodayDashboardScreen").props;
+  diary.onSelectDate("2026-01-05");
+  await h.flush();
+  h.component("TodayDashboardScreen").props.onRepeatMeal("meal-1");
+  await h.flush();
+  assert.equal(h.repeats[0][3], h.repeats[1][3]);
+  assert.deepEqual(h.messages, ["오늘 식사에 추가했어요"]);
+  h.component("TodayDashboardScreen").props.onRepeatMeal("meal-1");
+  await h.flush();
+  assert.notEqual(h.repeats[1][3], h.repeats[2][3], "eating it once more is a new meal");
+});
+
+function diaryHarness() {
+  const h = hooksHarness();
+  const { useDiary } = moduleFrom(resolve(mobile, "src/diary/useDiary.ts"), { react: h.React, "../api": { ApiClientError: Error }, "./src/api": {} });
+  const reads = [];
+  const api = { getCoachDashboard: (_profile, date) => new Promise((resolve) => { reads.push({ date, resolve }); }), getNutritionTrend: async () => ({ days: [] }) };
+  const props = { api, profileId: "owner", today: "2026-12-24", dashboard: { date: "2026-12-24", meals: [] }, enabled: true };
+  async function flush() {
+    let value;
+    do { value = h.render(useDiary, props); h.effects(); await new Promise((resolve) => setImmediate(resolve)); } while (h.isDirty());
+    return value;
+  }
+  return { props, reads, flush };
+}
+
+test("after midnight yesterday's records are not shown as today", async () => {
+  const h = diaryHarness();
+  assert.equal((await h.flush()).dashboard.date, "2026-12-24");
+  h.props.today = "2026-12-25";
+  const next = await h.flush();
+  assert.equal(next.date, "2026-12-25");
+  assert.equal(next.dashboard, undefined);
+  h.props.dashboard = { date: "2026-12-25", meals: [] };
+  assert.equal((await h.flush()).dashboard.date, "2026-12-25");
+});
+
+test("water added on an earlier day is not replaced by a read that began before it", async () => {
+  const h = diaryHarness();
+  (await h.flush()).select("2026-12-22");
+  await h.flush();
+  h.reads[0].resolve({ date: "2026-12-22", water: { totalMl: 200 } });
+  (await h.flush()).reload();
+  await h.flush();
+  (await h.flush()).setWater({ totalMl: 700 }, "2026-12-22");
+  h.reads[1].resolve({ date: "2026-12-22", water: { totalMl: 200 } });
+  assert.equal((await h.flush()).dashboard.water.totalMl, 700);
+  h.reads[2].resolve({ date: "2026-12-22", water: { totalMl: 700 } });
+  assert.equal((await h.flush()).dashboard.water.totalMl, 700);
 });

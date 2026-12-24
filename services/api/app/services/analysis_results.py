@@ -14,6 +14,7 @@ from app.schemas import (
     SavedImpactResponse,
 )
 from app.services.mock_analysis import get_mock_dashboard_today
+from app.services.targets import nutrition_guidance
 
 
 def apply_manual_nutrition_override(
@@ -116,16 +117,16 @@ def save_persisted_meal(result: AnalysisResult, payload: MealLogRequest) -> Save
             ],
         }
     )
-    remaining = max(0, updated_dashboard.target.calories_kcal - consumed.calories_kcal)
-    protein_gap = max(0, updated_dashboard.target.protein_g - consumed.protein_g)
-    suggestion = (
-        f"오늘 단백질이 {protein_gap}g 남았어요. 다음 식사는 저지방 단백질을 먼저 챙겨요."
-        if protein_gap
-        else "단백질 목표를 채웠어요. 남은 식사는 채소와 탄수화물을 균형 있게 맞춰요."
+    target = updated_dashboard.target
+    remaining = NutritionTarget(
+        calories_kcal=max(0, target.calories_kcal - consumed.calories_kcal),
+        protein_g=max(0, target.protein_g - consumed.protein_g),
+        carbs_g=max(0, target.carbs_g - consumed.carbs_g),
+        fat_g=max(0, target.fat_g - consumed.fat_g),
     )
     return SavedImpactResponse(
         confirmation="기록했어요",
-        remaining_calories_kcal=remaining,
-        next_meal_suggestion=suggestion,
+        remaining_calories_kcal=remaining.calories_kcal,
+        next_meal_suggestion=nutrition_guidance(remaining),
         dashboard=updated_dashboard,
     )

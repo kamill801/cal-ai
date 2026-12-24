@@ -5,7 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.diary_schemas import FastingRecord, WaterDay
 from app.schemas import DashboardMeal, NutritionTarget, StoredOnboardingData
+from app.training_schemas import BodyPart, RoutineExerciseInput, TrainingEnergyRange
 
 
 class CoachProfile(BaseModel):
@@ -14,6 +16,8 @@ class CoachProfile(BaseModel):
     onboarding: StoredOnboardingData
     target: NutritionTarget
     created_at: str
+    # Weight changes before this say nothing about the current target.
+    target_updated_at: str | None = None
 
 
 class NutritionSnapshot(BaseModel):
@@ -27,7 +31,9 @@ class NutritionSnapshot(BaseModel):
 class TrainingSnapshot(BaseModel):
     planned_sessions: int = Field(ge=0)
     completed_sessions: int = Field(ge=0)
+    completed_this_week: int = Field(default=0, ge=0)
     next_workout_title: str | None = None
+    next_workout_day_id: str | None = None
     recovery_message: str
 
 
@@ -44,6 +50,8 @@ class CoachDashboardResponse(BaseModel):
     training: TrainingSnapshot
     meals: list[DashboardMeal]
     next_action: CoachNextAction
+    water: WaterDay = Field(default_factory=lambda: WaterDay(goal_ml=2000, total_ml=0))
+    fasting: FastingRecord | None = None
 
 
 class ProfileDeletionResponse(BaseModel):
@@ -121,8 +129,11 @@ class BodyCheckInResponse(BaseModel):
 class WorkoutSetLog(BaseModel):
     set_number: int = Field(ge=1, le=20)
     reps_completed: int | None = Field(default=None, ge=1, le=100)
-    duration_seconds: int | None = Field(default=None, ge=1, le=600)
+    # Holds are seconds; cardio is stored in the same unit, up to four hours.
+    duration_seconds: int | None = Field(default=None, ge=1, le=14_400)
     load_kg: float | None = Field(default=None, ge=0, le=500)
+    distance_km: float | None = Field(default=None, ge=0, le=200)
+    set_type: Literal["normal", "warmup", "drop", "failure"] = "normal"
 
     @model_validator(mode="after")
     def validate_measure(self) -> WorkoutSetLog:
@@ -146,12 +157,16 @@ class WorkoutExercise(BaseModel):
     sets: int = Field(ge=1, le=10)
     reps: str
     target_rir: int = Field(ge=0, le=5)
-    rest_seconds: int = Field(ge=30, le=300)
+    rest_seconds: int = Field(ge=0, le=600)
     rationale: str
+    catalog_id: str | None = None
+    body_part: BodyPart | None = None
+    note: str | None = Field(default=None, max_length=200)
     last_performance: ExercisePerformanceSnapshot | None = None
     progression_action: Literal["collect_baseline", "increase", "hold", "reduce"] = "collect_baseline"
-    recommended_load_kg: float | None = Field(default=None, ge=0, le=500)
-    recommended_reps: int | None = Field(default=None, ge=1, le=100)
+    # Wider than what can be recorded: a saved plan that cannot be read back locks the user out.
+    recommended_load_kg: float | None = Field(default=None, ge=0, le=600)
+    recommended_reps: int | None = Field(default=None, ge=1, le=999)
     recommendation_reason: str = "첫 수행 기록을 남기면 다음 목표를 계산해요."
 
 
@@ -182,6 +197,10 @@ class ExercisePerformance(BaseModel):
     load_kg: float | None = Field(default=None, ge=0, le=500)
     effort: Literal["easy", "on_target", "hard"] | None = "on_target"
     completed_sets: list[WorkoutSetLog] | None = Field(default=None, min_length=1, max_length=20)
+    note: str | None = Field(default=None, max_length=300)
+    # Filled by the server so history survives a new plan or an edited routine.
+    exercise_name: str | None = Field(default=None, max_length=120)
+    body_part: BodyPart | None = None
 
     @model_validator(mode="after")
     def validate_set_count(self) -> ExercisePerformance:
@@ -200,6 +219,11 @@ class WorkoutSessionRequest(BaseModel):
     completed_exercise_ids: list[str]
     exercise_performance: list[ExercisePerformance] = Field(default_factory=list)
     session_rpe: int | None = Field(default=None, ge=1, le=10)
+    note: str | None = Field(default=None, max_length=500)
+    # Exercises swapped in or added during this session only; the saved routine stays as it was.
+    session_exercises: list[RoutineExerciseInput] = Field(default_factory=list, max_length=15)
+    # A retried save returns the first record instead of logging the workout twice.
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=180)
 
 
 class WorkoutSessionResponse(WorkoutSessionRequest):
@@ -208,6 +232,30 @@ class WorkoutSessionResponse(WorkoutSessionRequest):
     completed: bool
     feedback: str
     created_at: str
+    workout_title: str | None = None
+    new_records: list[str] = Field(default_factory=list)
+    energy: TrainingEnergyRange | None = None
+
+
+class WorkoutRoutine(BaseModel):
+    id: str
+    profile_id: str
+    title: str
+    exercises: list[WorkoutExercise]
+    last_performed_on: str | None = None
+    created_at: str
+
+
+class WorkoutRoutinesResponse(BaseModel):
+    # Send this as plan_id when logging a session from one of these routines.
+    plan_id: str
+    routines: list[WorkoutRoutine]
+
+
+class WorkoutHistoryExercise(BaseModel):
+    name: str
+    sets: list[WorkoutSetLog]
+    note: str | None = None
 
 
 class WorkoutHistoryItem(BaseModel):
@@ -220,6 +268,9 @@ class WorkoutHistoryItem(BaseModel):
     exercise_count: int = Field(ge=0)
     sets_completed: int = Field(default=0, ge=0)
     total_volume_kg: float = Field(ge=0)
+    exercises: list[WorkoutHistoryExercise] = Field(default_factory=list)
+    note: str | None = None
+    energy: TrainingEnergyRange | None = None
 
 
 class WorkoutHistoryResponse(BaseModel):
@@ -247,6 +298,8 @@ class MealLogHistoryResponse(BaseModel):
 
 class RepeatMealLogRequest(BaseModel):
     logged_on: date
+    # A retried request with the same key does not add a second record.
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=180)
 
 
 class MealLogDeleteResponse(BaseModel):

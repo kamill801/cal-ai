@@ -1,22 +1,29 @@
-import type { BodyCheckIn, CoachDashboard, NutritionTarget, OnboardingRequest, OnboardingResponse, PrivacyConsentStatus, ProgressSummary, WeeklyCoachReport, WorkoutHistory, WorkoutPlan, WorkoutSessionInput } from "@cal-ai/shared";
+import type { BodyCheckIn, CoachDashboard, DashboardMeal, EditableMeal, NutritionTarget, OnboardingRequest, OnboardingResponse, PrivacyConsentStatus, ProgressSummary, WeeklyCoachReport, WorkoutHistory, WorkoutPlan, WorkoutPlanOptions, WorkoutSession, WorkoutSessionInput } from "@cal-ai/shared";
+import { fetch as streamingFetch } from "expo/fetch";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { ApiClientError, createCalAiApiClient, type BillingStatus } from "./src/api";
+import { ApiClientError, createCalAiApiClient, type BillingStatus, type StreamFetch } from "./src/api";
 import { createAnalyticsEventClient, createForegroundHeartbeat, type AnalyticsEventName, type AnalyticsProperties } from "./src/analytics";
 import { requestAppleAuthorizationCode, usesAppleSignIn } from "./src/auth/appleLogin";
 import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession";
-import { onboardingFlowErrorFromUnknown } from "./src/api/errorMapping";
+import { flowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
 import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
+import { confirmAction, showMessage } from "./src/components/ui";
+import { useDiary, withFasting } from "./src/diary/useDiary";
+import { dayTitle, requestKeys } from "./src/flow/diary";
 import { mealTypeForTime } from "./src/flow/mealTypeForTime";
 import { createInitialScanToSaveState, mergeSavedMealDashboard, scanToSaveReducer, type FlowError, type RequestStatus, type ScanToSaveCommand } from "./src/flow/scanToSaveFlow";
 import { delay } from "./src/flow/scanToSavePolling";
 import { captureMealImageWithCamera, pickMealImageFromLibrary, type MealImagePickerResult } from "./src/media/mealImagePicker";
 import { AnalyzeEvidenceScreen } from "./src/screens/AnalyzeEvidenceScreen";
 import { ClarificationScreen } from "./src/screens/ClarificationScreen";
+import { CoachScreen } from "./src/screens/CoachScreen";
+import { GoalSettingsScreen } from "./src/screens/GoalSettingsScreen";
+import { MealEntryScreen, type MealEntryMode, type MealPrefill } from "./src/screens/MealEntryScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { PrivacyConsentScreen } from "./src/screens/PrivacyConsentScreen";
 import { MealPhotoConsentScreen } from "./src/screens/MealPhotoConsentScreen";
@@ -28,14 +35,16 @@ import { SavedImpactScreen } from "./src/screens/SavedImpactScreen";
 import { TodayDashboardScreen } from "./src/screens/TodayDashboardScreen";
 import { TrainingScreen } from "./src/screens/TrainingScreen";
 import { ProgressScreen } from "./src/screens/ProgressScreen";
-import { WeeklyCoachScreen } from "./src/screens/WeeklyCoachScreen";
 import { clearProfileId, loadProfileId, saveProfileId } from "./src/session/profileSession";
+import { clearWorkoutDraft, createWorkoutDraftStore } from "./src/session/workoutDraftStore";
 import { profileIdForRestore, profileRestoreAction, shouldWaitForInitialDashboard, type ProfileRefreshResult } from "./src/session/profileRestore";
 import { ownerScope } from "./src/session/ownerScope";
 import { dismissWebAccountDeletionIntent, readWebAccountDeletionIntent } from "./src/session/accountDeletionIntent";
 import { colors } from "./src/theme";
 
-type AppScreen = "onboarding" | "safety" | "plan" | MainTab;
+type AppScreen = "onboarding" | "safety" | "plan" | "goals" | MainTab;
+/** The meal form, opened from a day, from a saved meal or from an AI estimate. */
+type MealForm = { readonly mode: MealEntryMode; readonly date: string; readonly meal?: EditableMeal; readonly prefill?: MealPrefill };
 
 export default function App() {
   const auth = useAuthSession();
@@ -63,7 +72,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [coachDashboard, setCoachDashboard] = useState<CoachDashboard | undefined>(undefined);
   const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlan | undefined>(undefined);
   const [workoutHistory, setWorkoutHistory] = useState<WorkoutHistory | undefined>(undefined);
-  const [savedWorkoutSessionId, setSavedWorkoutSessionId] = useState<string | undefined>(undefined);
+  const [savedWorkout, setSavedWorkout] = useState<WorkoutSession | undefined>(undefined);
   const [workoutRefreshPending, setWorkoutRefreshPending] = useState(false);
   const [progress, setProgress] = useState<ProgressSummary | undefined>(undefined);
   const [weeklyCoach, setWeeklyCoach] = useState<WeeklyCoachReport | undefined>(undefined);
@@ -86,6 +95,12 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [privacyError, setPrivacyError] = useState<string>();
   const [privacyAttempt, setPrivacyAttempt] = useState(0);
   const [analyticsSuspended, setAnalyticsSuspended] = useState(false);
+  const [today, setToday] = useState(todayIso);
+  const [mealForm, setMealForm] = useState<MealForm>();
+  const [goals, setGoals] = useState<{ readonly from: "today" | "progress"; readonly proposedKcal?: number }>({ from: "today" });
+  const [repeatKeys] = useState(() => requestKeys("repeat"));
+  const [resumes, setResumes] = useState(0);
+  const [coachOpened, setCoachOpened] = useState(false);
   const [mealPhotoSource, setMealPhotoSource] = useState<"camera" | "library">();
   const [mealPhotoPickerBusy, setMealPhotoPickerBusy] = useState(false);
   const mealPhotoPickerInFlight = useRef(false);
@@ -101,19 +116,30 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setSessionReady(false);
     setPrivacyAttempt((value) => value + 1);
   }, []);
+  // One client for as long as this person is signed in. A renewed sign-in only changes the token it asks for,
+  // so nothing on screen starts over.
+  const userId = auth.session?.user.id;
+  const latestAuth = useRef(auth);
+  latestAuth.current = auth;
+  const accessToken = useCallback(async () => {
+    const session = await latestAuth.current.currentSession();
+    return session?.user.id === userId ? session?.access_token : undefined;
+  }, [userId]);
   const apiClient = useMemo(() => {
-    const client = createCalAiApiClient(undefined, auth.session?.access_token, () => {
+    const client = createCalAiApiClient(undefined, accessToken, () => {
       if (activeApiClient.current === client) consentRequired();
-    });
+    }, streamingFetch as unknown as StreamFetch);
     return client;
-  }, [auth.session?.access_token, consentRequired]);
+  }, [accessToken, consentRequired]);
   activeApiClient.current = apiClient;
   const consentClient = useRef<typeof apiClient | undefined>(undefined);
   const healthConsentAccepted = consentClient.current === apiClient && privacyConsent?.healthDataConsent === true;
   const analyticsAllowed = healthConsentAccepted && privacyConsent.analyticsConsent && !analyticsSuspended && !accountDeletionPending;
-  const analyticsClient = useMemo(() => createAnalyticsEventClient(undefined, auth.session?.access_token, scope,
+  const analyticsClient = useMemo(() => createAnalyticsEventClient(undefined, accessToken, scope,
     () => activeApiClient.current === apiClient && privacyAccess.current.active && privacyAccess.current.health && privacyAccess.current.analytics,
-    () => { if (activeApiClient.current === apiClient) { apiClient.clearPrivacyConsent(); consentRequired(); } }), [auth.session?.access_token, scope, apiClient, consentRequired]);
+    () => { if (activeApiClient.current === apiClient) { apiClient.clearPrivacyConsent(); consentRequired(); } }), [accessToken, scope, apiClient, consentRequired]);
+  const diary = useDiary({ api: apiClient, profileId, today, dashboard: coachDashboard, enabled: healthConsentAccepted && sessionReady && !ageRestricted });
+  const workoutDrafts = useMemo(() => profileId ? createWorkoutDraftStore(profileId, scope) : undefined, [profileId, scope]);
   const photoSource = state.selectedImageUri ? { uri: state.selectedImageUri } : undefined;
   const analyticsScreen = state.screen === "today" ? appScreen : state.screen;
   const appOpenedRef = useRef(false);
@@ -122,6 +148,8 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const lastClarificationRef = useRef<string | undefined>(undefined);
   const workoutSaveInFlight = useRef(false);
   const deletedProfileId = useRef<string | undefined>(undefined);
+  /** The day a photographed meal belongs to, fixed when the camera opens. */
+  const mealPhotoDate = useRef<string | undefined>(undefined);
 
   const trackEvent = useCallback(
     (
@@ -484,7 +512,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     }
   }, [purchaseBusy, purchaseUserId, waitForProAccess]);
 
-  // A token refresh recreates apiClient; that must not resend an upload or a quota-counted analysis request.
+  // This effect can run again for the same command. That must not resend an upload or a quota-counted analysis request.
   const startedScanRequestId = useRef<number | undefined>(undefined);
   const liveScanRequestId = useRef<number | undefined>(undefined);
   liveScanRequestId.current = healthConsentAccepted ? state.pendingCommand?.requestId : undefined;
@@ -558,11 +586,11 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
               clarificationValue: activeCommand.clarificationValue,
               nutritionOverride: activeCommand.nutritionOverride,
               profileId,
-              loggedOn: todayIso()
+              loggedOn: mealPhotoDate.current ?? todayIso()
             });
             if (isCurrent()) {
               trackEvent("meal_saved", "review");
-              setCoachDashboard((current) => mergeSavedMealDashboard(current, impact));
+              if ((mealPhotoDate.current ?? todayIso()) === todayIso()) setCoachDashboard((current) => mergeSavedMealDashboard(current, impact));
               dispatch({ type: "MEAL_SAVED", impact });
             }
             return;
@@ -596,8 +624,31 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   useEffect(() => {
     if (state.screen === "saved" && profileId) {
       void refreshCoachData(profileId);
+      diary.reload();
     }
   }, [profileId, state.screen]);
+
+  // "오늘" follows the phone's date, also when the app stays open overnight.
+  useEffect(() => {
+    const check = () => setToday(todayIso());
+    const timer = setInterval(check, 60_000);
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next !== "active") return;
+      check();
+      setResumes((count) => count + 1);
+    });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, []);
+
+  // A new day that could not be read is tried again when the app comes back to the front.
+  const loadedDay = useRef(today);
+  useEffect(() => {
+    if (loadedDay.current !== today && profileId && healthConsentAccepted) void refreshCoachData(profileId);
+  }, [today, resumes, profileId, healthConsentAccepted]);
+
+  useEffect(() => {
+    if (appScreen === "coach") setCoachOpened(true);
+  }, [appScreen]);
 
   async function submitOnboarding(input: OnboardingRequest): Promise<void> {
     if (!healthConsentAccepted || ageRestricted) return;
@@ -616,7 +667,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       setOnboardingStatus("success");
     } catch (error) {
       setOnboardingStatus("error");
-      setOnboardingError(onboardingFlowErrorFromUnknown(error));
+      setOnboardingError(flowErrorFromUnknown(error, "온보딩을 저장하지 못했어요"));
       if (error instanceof ApiClientError && error.status === 403 && error.code === "age_restricted") {
         setAgeRestricted(true);
       }
@@ -633,15 +684,29 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setAppScreen("today");
   }
 
-  async function refreshCoachData(activeProfileId: string): Promise<ProfileRefreshResult> {
+  /** The newest read of the records. Undefined after the user changed something, so a read from before that is repeated. */
+  const latestRead = useRef<Promise<ProfileRefreshResult> | undefined>(undefined);
+  function changedHere(): void {
+    latestRead.current = undefined;
+  }
+
+  function refreshCoachData(activeProfileId: string): Promise<ProfileRefreshResult> {
+    const read: Promise<ProfileRefreshResult> = readCoachData(activeProfileId, () => latestRead.current === read ? undefined : latestRead.current ?? refreshCoachData(activeProfileId));
+    latestRead.current = read;
+    return read;
+  }
+
+  /** `replacement` is the read whose result counts instead, when this one has become too old to show. */
+  async function readCoachData(activeProfileId: string, replacement: () => Promise<ProfileRefreshResult> | undefined): Promise<ProfileRefreshResult> {
     if (!privacyAccess.current.health) return "failed";
+    const day = todayIso();
     setCoachStatus("loading");
     setCoachError(undefined);
     try {
       const [dashboard, progressSummary, report, existingPlan, history] = await Promise.all([
-        apiClient.getCoachDashboard(activeProfileId, todayIso()),
+        apiClient.getCoachDashboard(activeProfileId, day),
         apiClient.getProgress(activeProfileId),
-        apiClient.getWeeklyCoach(activeProfileId),
+        apiClient.getWeeklyCoach(activeProfileId, day),
         apiClient.getWorkoutPlan(activeProfileId).catch((error: unknown) => {
           if (error instanceof ApiClientError && error.status === 404) {
             return undefined;
@@ -650,6 +715,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         }),
         apiClient.getWorkoutHistory(activeProfileId)
       ]);
+      const newer = replacement();
+      if (newer) return await newer;
+      loadedDay.current = day;
+      setToday(day);
       setCoachDashboard(dashboard);
       setProgress(progressSummary);
       setLatestBodyCheckIn(progressSummary.bodyCheckIns.at(-1));
@@ -660,12 +729,14 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       setCoachStatus("success");
       return "ok";
     } catch (error) {
+      const newer = replacement();
+      if (newer) return newer;
+      const ageRefused = error instanceof ApiClientError && error.status === 403 && error.code === "age_restricted";
       setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
-      if (error instanceof ApiClientError && error.status === 403 && error.code === "age_restricted") {
+      setCoachError({ ...flowErrorFromUnknown(error, "기록을 불러오지 못했어요"), retryable: !ageRefused });
+      if (ageRefused) {
         setAgeRestricted(true);
         setSessionRestoreError(undefined);
-        setCoachError({ ...onboardingFlowErrorFromUnknown(error), retryable: false });
         return "age_restricted";
       }
       if (error instanceof ApiClientError && error.status === 404 && error.code === "profile_not_found") {
@@ -675,48 +746,51 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     }
   }
 
+  /** A failed save is repeated with its own button, so this error offers no "다시 시도", which only reads the records again. */
+  function saveFailed(error: unknown, title: string): void {
+    setCoachStatus("error");
+    setCoachError({ ...flowErrorFromUnknown(error, title), retryable: false });
+  }
+
   async function retrySessionRestore(): Promise<void> {
     if (ageRestricted) return;
     setSessionReady(false);
     setSessionRestoreAttempt((attempt) => attempt + 1);
   }
 
-  async function generatePlan(activeProfileId = profileId): Promise<void> {
+  async function generatePlan(options?: WorkoutPlanOptions, activeProfileId = profileId): Promise<void> {
     if (!activeProfileId) {
       return;
     }
     setCoachStatus("loading");
     setCoachError(undefined);
     try {
-      const created = await apiClient.generateWorkoutPlan(activeProfileId);
+      const created = await apiClient.generateWorkoutPlan(activeProfileId, options);
       setWorkoutPlan(created);
       setCoachStatus("success");
       await refreshCoachData(activeProfileId);
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "운동 계획을 만들지 못했어요");
     }
   }
 
-  async function completeWorkout(input: Omit<WorkoutSessionInput, "performedOn">): Promise<boolean> {
-    if (!profileId || ageRestricted || workoutRefreshPending || workoutSaveInFlight.current || coachStatus === "loading") {
+  async function completeWorkout(input: WorkoutSessionInput): Promise<boolean> {
+    if (!profileId || ageRestricted || workoutRefreshPending || workoutSaveInFlight.current) {
       return false;
     }
     workoutSaveInFlight.current = true;
     setCoachStatus("loading");
     setCoachError(undefined);
     try {
-      let savedSessionId: string;
+      let savedSession: WorkoutSession;
       try {
-        const saved = await apiClient.logWorkoutSession(profileId, { ...input, performedOn: todayIso() });
-        savedSessionId = saved.id;
+        savedSession = await apiClient.logWorkoutSession(profileId, input);
       } catch (error) {
-        setCoachStatus("error");
-        setCoachError({ ...onboardingFlowErrorFromUnknown(error), title: "운동 기록을 저장하지 못했어요" });
+        saveFailed(error, "운동 기록을 저장하지 못했어요");
         if (error instanceof ApiClientError && error.status === 403 && error.code === "age_restricted") setAgeRestricted(true);
         return false;
       }
-      setSavedWorkoutSessionId(savedSessionId);
+      setSavedWorkout(savedSession);
       setWorkoutRefreshPending(true);
       trackEvent("workout_completed", "training");
       await refreshSavedWorkout(profileId);
@@ -747,14 +821,34 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     if (!profileId || coachStatus === "loading") {
       return;
     }
+    const day = todayIso();
+    const request = [mealLogId, day];
     setCoachStatus("loading");
     setCoachError(undefined);
     try {
-      await apiClient.repeatMealLog(profileId, mealLogId, todayIso());
-      await refreshCoachData(profileId);
+      await apiClient.repeatMealLog(profileId, mealLogId, day, repeatKeys.for(request));
+      repeatKeys.saved(request);
+      if (diary.date !== day) showMessage("오늘 식사에 추가했어요", "날짜에서 오늘을 누르면 볼 수 있어요.");
+      await recordsChanged();
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "식사를 기록하지 못했어요");
+    }
+  }
+
+  /** Today's numbers and the day on screen both follow a changed record. */
+  async function recordsChanged(): Promise<void> {
+    if (!profileId) return;
+    diary.reload();
+    await refreshCoachData(profileId);
+  }
+
+  async function favoriteMeal(meal: DashboardMeal): Promise<void> {
+    if (!profileId || !meal.nutrition) return;
+    try {
+      await apiClient.addFavoriteMeal(profileId, { name: meal.name, nutrition: meal.nutrition });
+      showMessage("내 음식에 저장했어요", "식사 기록에서 '내 음식'을 누르면 바로 다시 기록할 수 있어요.");
+    } catch (error) {
+      showMessage("저장하지 못했어요", error instanceof ApiClientError ? error.userMessage : "잠시 후 다시 시도해 주세요.");
     }
   }
 
@@ -762,23 +856,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     if (!profileId || coachStatus === "loading") {
       return;
     }
-    if (Platform.OS === "web") {
-      const confirmInBrowser = (globalThis as { confirm?: (message: string) => boolean }).confirm;
-      if (confirmInBrowser?.(`${mealName} 기록을 오늘 섭취량에서 제외할까요?`)) {
-        void deleteMeal(mealLogId);
-      }
-      return;
-    }
-    Alert.alert("식사 기록을 삭제할까요?", `${mealName} 기록을 오늘 섭취량에서 제외해요.`, [
-      { text: "취소", style: "cancel" },
-      {
-        text: "삭제",
-        style: "destructive",
-        onPress: () => {
-          void deleteMeal(mealLogId);
-        }
-      }
-    ]);
+    confirmAction("식사 기록을 삭제할까요?", `${mealName} 기록을 섭취량에서 제외해요.`, "삭제", () => void deleteMeal(mealLogId));
   }
 
   async function deleteMeal(mealLogId: string): Promise<void> {
@@ -789,46 +867,49 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setCoachError(undefined);
     try {
       await apiClient.deleteMealLog(profileId, mealLogId);
-      await refreshCoachData(profileId);
+      await recordsChanged();
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "식사 기록을 삭제하지 못했어요");
     }
   }
 
-  async function logWeight(weightKg: number): Promise<void> {
+  async function logWeight(weightKg: number): Promise<boolean> {
     if (!profileId) {
-      return;
+      return false;
     }
     setCoachStatus("loading");
     try {
       await apiClient.logWeight(profileId, { loggedOn: todayIso(), weightKg });
-      await refreshCoachData(profileId);
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "체중을 저장하지 못했어요");
+      return false;
     }
+    await refreshCoachData(profileId);
+    return true;
   }
 
-  async function logWellness(input: { energy: number; sleepQuality: number; soreness: number }): Promise<void> {
+  async function logWellness(input: { energy: number; sleepQuality: number; soreness: number }): Promise<boolean> {
     if (!profileId) {
-      return;
+      return false;
     }
     setCoachStatus("loading");
     try {
       await apiClient.logWellness(profileId, { loggedOn: todayIso(), ...input });
-      await refreshCoachData(profileId);
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "오늘 상태를 저장하지 못했어요");
+      return false;
     }
+    await refreshCoachData(profileId);
+    return true;
   }
 
   async function startScanFromCamera(): Promise<void> {
+    mealPhotoDate.current = appScreen === "today" ? diary.date : todayIso();
     setMealPhotoSource("camera");
   }
 
   async function startScanFromLibrary(): Promise<void> {
+    mealPhotoDate.current = diary.date;
     setMealPhotoSource("library");
   }
 
@@ -889,8 +970,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       setLatestBodyCheckIn(checkIn);
       await refreshCoachData(profileId);
     } catch (error) {
-      setCoachStatus("error");
-      setCoachError(onboardingFlowErrorFromUnknown(error));
+      saveFailed(error, "신체 사진을 저장하지 못했어요");
     }
   }
 
@@ -902,7 +982,9 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     const signedOut = await auth.signOut();
     if (!signedOut) {
       setSessionRestoreError("로그아웃하지 못했어요. 연결을 확인하고 다시 시도해 주세요.");
+      return;
     }
+    await clearWorkoutDraft(scope).catch(() => undefined);
   }
 
   async function deleteAppData(): Promise<void> {
@@ -937,10 +1019,12 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setProgress(undefined);
     setWeeklyCoach(undefined);
     setLatestBodyCheckIn(undefined);
+    setSavedWorkout(undefined);
     setOnboardingResult(undefined);
     setAppScreen("onboarding");
     setDeletionStatus("success");
     await clearProfileId(scope).catch(() => undefined);
+    await clearWorkoutDraft(scope).catch(() => undefined);
     if (!privacyAccess.current.active) return;
     if (auth.enabled) await auth.signOut().catch(() => false);
     else setPrivacyAttempt((value) => value + 1);
@@ -1000,6 +1084,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setDeletionStatus("success");
     dismissWebAccountDeletionIntent();
     await clearProfileId(scope).catch(() => undefined);
+    await clearWorkoutDraft(scope).catch(() => undefined);
     if (!privacyAccess.current.active) return;
     await auth.signOut().catch(() => false);
   }
@@ -1024,13 +1109,16 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         dispatch({ type: "START_SCAN", image: result.image });
         return;
       case "permission_denied":
-        Alert.alert("사진 권한이 필요해요", "식사 사진을 촬영하거나 선택하려면 권한을 허용해 주세요.");
+        Alert.alert("사진 권한이 필요해요", "설정에서 말차의 카메라와 사진 권한을 허용하면 식사 사진을 찍거나 고를 수 있어요.", [
+          { text: "닫기", style: "cancel" },
+          { text: "설정 열기", onPress: () => void Linking.openSettings().catch(() => undefined) }
+        ]);
         return;
       case "camera_unavailable":
-        Alert.alert("카메라를 사용할 수 없어요", "시뮬레이터나 브라우저에서는 사진첩 선택으로 테스트해 주세요.");
+        Alert.alert("카메라를 사용할 수 없어요", "사진첩에서 음식 사진을 골라 주세요.");
         return;
       case "unsupported_type":
-        Alert.alert("지원하지 않는 이미지예요", "JPG, PNG, WebP 형식의 음식 사진을 선택해 주세요.");
+        Alert.alert("이 사진은 열 수 없어요", "다른 사진을 고르거나 카메라로 바로 찍어 주세요.");
         return;
       case "too_large":
         Alert.alert("사진을 줄이지 못했어요", "다른 사진을 선택하거나 카메라에서 다시 촬영해 주세요.");
@@ -1086,9 +1174,9 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     </View></SafeAreaView>;
   }
 
-  if (appScreen === "safety") {
-    return <SafeAreaView style={styles.safeArea}><StatusBar style="dark" /><View style={styles.content}>
-      <SafetyPrivacyScreen
+  const dashboardFailed = Boolean(profileId && !coachDashboard && coachStatus === "error");
+  const safety = appScreen !== "safety" ? null : (
+      <SafetyPrivacyScreen key="safety"
         onBack={accountDeletionPending || deletionStatus === "loading" ? undefined : leavePrivacy}
         onSignOut={auth.enabled && deletionStatus !== "loading" ? () => void signOut() : undefined}
         onDeleteData={() => void deleteAppData()}
@@ -1106,7 +1194,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         onRetryConsent={retryPrivacyConsent}
         bodyPhotoEnabled={bodyPhotoEnabled}
       />
-    </View></SafeAreaView>;
+  );
+  // Without records to go back to, the page stands alone. Otherwise it opens over the tabs below, which keep running.
+  if (safety && (!healthConsentAccepted || !sessionReady || ageRestricted || sessionRestoreError || dashboardFailed)) {
+    return <SafeAreaView style={[styles.safeArea, styles.quietSafeArea]}><StatusBar style="dark" /><View style={styles.content}>{safety}</View></SafeAreaView>;
   }
 
   if (!healthConsentAccepted) {
@@ -1163,7 +1254,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     );
   }
 
-  if (profileId && !coachDashboard && coachStatus === "error") {
+  if (dashboardFailed) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <StatusBar style="dark" />
@@ -1185,24 +1276,32 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     );
   }
 
-  if (mealPhotoSource) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="dark" />
-        <MealPhotoConsentScreen busy={mealPhotoPickerBusy}
-          onAccept={() => void acceptMealPhotoSharing()}
-          onCancel={() => { if (!mealPhotoPickerInFlight.current) setMealPhotoSource(undefined); }} />
-      </SafeAreaView>
-    );
-  }
-
-  const quietMainScreen = state.screen === "today" && (appScreen === "today" || appScreen === "training" || appScreen === "progress");
+  // Forms open over the tabs, which stay mounted so a running workout or an AI reply is not lost.
+  const tabsVisible = state.screen === "today" && !mealPhotoSource && !mealForm;
+  const quietMainScreen = mealPhotoSource ? false : mealForm ? true : tabsVisible && appScreen !== "onboarding" && appScreen !== "plan";
   return (
     <SafeAreaView style={[styles.safeArea, quietMainScreen && styles.quietSafeArea]}>
       <StatusBar style="dark" />
       <View style={styles.content}>
-      {state.screen === "today" && appScreen === "onboarding" ? (
-        <View style={{ flex: 1 }}>
+      {safety}
+      {mealPhotoSource ? (
+        <MealPhotoConsentScreen busy={mealPhotoPickerBusy}
+          onAccept={() => void acceptMealPhotoSharing()}
+          onCancel={() => { if (!mealPhotoPickerInFlight.current) setMealPhotoSource(undefined); }} />
+      ) : null}
+      {mealForm && profileId && !mealPhotoSource ? (
+        <MealEntryScreen api={apiClient} profileId={profileId} today={today} date={mealForm.date} initialMode={mealForm.mode} meal={mealForm.meal} prefill={mealForm.prefill}
+          onClose={() => setMealForm(undefined)}
+          onSaved={(date) => {
+            trackEvent("meal_saved", "today");
+            setMealForm(undefined);
+            diary.select(date);
+            setAppScreen("today");
+            void recordsChanged();
+          }} />
+      ) : null}
+      {tabsVisible && (appScreen === "onboarding" || (safety && !profileId)) ? (
+        <View style={{ flex: 1, display: safety ? "none" : "flex" }}>
         <OnboardingScreen
           status={onboardingStatus}
           error={onboardingError}
@@ -1220,7 +1319,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         <TouchableOpacity style={styles.sessionSignOutButton} onPress={() => setAppScreen("safety")} accessibilityRole="button"><Text style={styles.sessionSignOutText}>개인정보와 계정 관리</Text></TouchableOpacity>
         </View>
       ) : null}
-      {state.screen === "today" && appScreen === "plan" ? (
+      {tabsVisible && appScreen === "plan" ? (
         <PlanScreen
           onBack={() => setAppScreen("today")}
           configured={(billingStatus?.checkoutAvailable ?? false) && proPackages.length > 0}
@@ -1238,10 +1337,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           onRestore={purchaseUserId && storePurchasesSupported() ? () => void restoreProPurchase() : undefined}
         />
       ) : null}
-      {state.screen === "today" && appScreen === "today" ? (
+      {tabsVisible && appScreen === "today" ? (
         <TodayDashboardScreen
           dashboard={state.dashboard}
-          coachDashboard={coachDashboard}
+          coachDashboard={diary.dashboard}
           onCaptureMeal={() => {
             void startScanFromCamera();
           }}
@@ -1250,32 +1349,65 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           }}
           onOpenSafety={() => setAppScreen("safety")}
           onOpenPlan={proPlanOffered() ? () => setAppScreen("plan") : undefined}
-          status={coachStatus}
-          error={coachError}
+          status={diary.loading ? "loading" : coachStatus}
+          error={diary.error ? { title: "기록을 불러오지 못했어요", message: diary.error, code: "diary_day_failed", kind: "server", retryable: true } : coachError}
+          onRetry={() => void recordsChanged()}
           onRepeatMeal={(mealLogId) => void repeatMeal(mealLogId)}
           onDeleteMeal={confirmDeleteMeal}
+          onEditMeal={(meal) => setMealForm({ mode: "manual", date: diary.date, meal })}
+          onFavoriteMeal={(meal) => void favoriteMeal(meal)}
+          diary={profileId ? {
+            api: apiClient, profileId, today, date: diary.date, loggedDays: diary.loggedDays,
+            onSelectDate: diary.select,
+            onAddMeal: (mode) => setMealForm({ mode, date: diary.date }),
+            onWater: (water, date) => {
+              changedHere();
+              diary.setWater(water, date);
+              setCoachDashboard((current) => current?.date === date ? { ...current, water } : current);
+            },
+            onFasting: (fasting) => {
+              changedHere();
+              setCoachDashboard((current) => withFasting(current, fasting));
+            },
+            onOpenGoals: () => { setGoals({ from: "today" }); setAppScreen("goals"); }
+          } : undefined}
         />
       ) : null}
-      {profileId ? (
-        <View style={{ flex: 1, display: state.screen === "today" && appScreen === "training" ? "flex" : "none" }}>
-          <TrainingScreen key={profileId} visible={state.screen === "today" && appScreen === "training"} dashboard={coachDashboard} plan={workoutPlan} history={workoutHistory} refreshPending={Boolean(savedWorkoutSessionId && workoutRefreshPending)} status={coachStatus} error={coachError} onRefresh={() => void refreshSavedWorkout()} onGenerate={() => void generatePlan()} onStart={() => trackEvent("workout_started", "training")} onComplete={completeWorkout} />
+      {tabsVisible && appScreen === "goals" && profileId ? (
+        <GoalSettingsScreen api={apiClient} profileId={profileId} latestWeightKg={progress?.latestWeightKg} proposedKcal={goals.proposedKcal} onBack={() => setAppScreen(goals.from)} onChanged={() => void recordsChanged()} />
+      ) : null}
+      {profileId && workoutDrafts ? (
+        <View style={{ flex: 1, display: tabsVisible && appScreen === "training" ? "flex" : "none" }}>
+          <TrainingScreen key={profileId} api={apiClient} profileId={profileId} today={today} draftStore={workoutDrafts} visible={tabsVisible && appScreen === "training"}
+            dashboard={coachDashboard} plan={workoutPlan} history={workoutHistory} savedWorkout={savedWorkout} refreshPending={Boolean(savedWorkout && workoutRefreshPending)} status={coachStatus} error={coachError}
+            onRetry={() => void recordsChanged()} onRefresh={() => void refreshSavedWorkout()} onGenerate={(options) => void generatePlan(options)} onPlanChange={(plan) => { changedHere(); setWorkoutPlan(plan); }} onHistoryChange={() => void refreshCoachData(profileId)}
+            onStart={() => trackEvent("workout_started", "training")} onComplete={completeWorkout} />
         </View>
       ) : null}
-      {state.screen === "today" && appScreen === "progress" ? (
+      {tabsVisible && appScreen === "progress" ? (
         <ProgressScreen
           progress={progress}
           latestBodyCheckIn={latestBodyCheckIn}
           status={coachStatus}
           error={coachError}
           bodyPhotoEnabled={bodyPhotoEnabled}
+          trend={profileId ? { api: apiClient, profileId, today, refreshKey: coachDashboard } : undefined}
+          onRetry={() => void recordsChanged()}
+          onOpenGoals={profileId ? (proposedKcal) => { setGoals({ from: "progress", proposedKcal }); setAppScreen("goals"); } : undefined}
           onOpenSafety={() => setAppScreen("safety")}
-          onLogWeight={(weightKg) => void logWeight(weightKg)}
-          onLogWellness={(input) => void logWellness(input)}
+          onLogWeight={logWeight}
+          onLogWellness={logWellness}
           onCaptureBody={(consent, view) => void startBodyCheckInFromCamera(consent, view)}
           onPickBody={(consent, view) => void startBodyCheckInFromLibrary(consent, view)}
         />
       ) : null}
-      {state.screen === "today" && appScreen === "coach" ? <WeeklyCoachScreen report={weeklyCoach} status={coachStatus} error={coachError} /> : null}
+      {profileId && coachOpened ? (
+        <View style={{ flex: 1, display: tabsVisible && appScreen === "coach" ? "flex" : "none" }}>
+          <CoachScreen key={profileId} api={apiClient} profileId={profileId} today={today} visible={tabsVisible && appScreen === "coach"} report={weeklyCoach} status={coachStatus} error={coachError} onRetry={() => void recordsChanged()}
+            onMealSaved={() => void recordsChanged()}
+            onEditMeal={(estimate, chatReplyId) => setMealForm({ mode: "manual", date: today, prefill: { ...estimate, source: "ai_chat", chatReplyId } })} />
+        </View>
+      ) : null}
       {state.screen === "analyzing" ? (
         <AnalyzeEvidenceScreen
           analysis={state.analysis}
@@ -1322,10 +1454,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
         />
       ) : null}
       {state.screen === "saved" && state.analysis && state.impact ? (
-        <SavedImpactScreen analysis={state.analysis} photoSource={photoSource} impact={state.impact} onDone={() => dispatch({ type: "RETURN_DASHBOARD" })} />
+        <SavedImpactScreen analysis={state.analysis} photoSource={photoSource} impact={state.impact} day={dayTitle(mealPhotoDate.current ?? today, today)} onDone={() => dispatch({ type: "RETURN_DASHBOARD" })} />
       ) : null}
       </View>
-      {state.screen === "today" && (appScreen === "today" || appScreen === "training" || appScreen === "progress" || appScreen === "coach") ? (
+      {tabsVisible && (appScreen === "today" || appScreen === "training" || appScreen === "progress" || appScreen === "coach") ? (
         <AppBottomNav
           activeTab={appScreen}
           onSelect={(tab) => setAppScreen(tab)}

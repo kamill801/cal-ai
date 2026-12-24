@@ -12,6 +12,8 @@ const tsconfig = {
   extends: join(repoRoot, "apps/mobile/tsconfig.json"),
   compilerOptions: {
     module: "Node16",
+    // Expo adds TextDecoder on phones; this compile has no Expo types.
+    lib: ["ES2022", "DOM"],
     moduleResolution: "node16",
     customConditions: [],
     outDir,
@@ -38,7 +40,7 @@ const tsconfig = {
 writeFileSync(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`);
 
 const require = createRequire(import.meta.url);
-const onboarding = spawnSync(process.execPath, ["--test", join(repoRoot, "apps/mobile/scripts/onboarding-age.test.mjs"), join(repoRoot, "apps/mobile/scripts/training-draft.test.mjs"), join(repoRoot, "apps/mobile/scripts/app-recovery.test.mjs"), join(repoRoot, "apps/mobile/scripts/privacy-consent.test.mjs"), join(repoRoot, "apps/mobile/scripts/meal-screens.test.mjs")], { stdio: "inherit" });
+const onboarding = spawnSync(process.execPath, ["--test", join(repoRoot, "apps/mobile/scripts/onboarding-age.test.mjs"), join(repoRoot, "apps/mobile/scripts/training-draft.test.mjs"), join(repoRoot, "apps/mobile/scripts/app-recovery.test.mjs"), join(repoRoot, "apps/mobile/scripts/privacy-consent.test.mjs"), join(repoRoot, "apps/mobile/scripts/meal-screens.test.mjs"), join(repoRoot, "apps/mobile/scripts/meal-image-picker.test.mjs"), join(repoRoot, "apps/mobile/scripts/feature-logic.test.mjs")], { stdio: "inherit" });
 if (onboarding.status !== 0) {
   process.exit(onboarding.status ?? 1);
 }

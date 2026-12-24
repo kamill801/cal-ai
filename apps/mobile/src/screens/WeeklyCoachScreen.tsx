@@ -6,7 +6,7 @@ import { TrustBuddy } from "../components/TrustBuddy";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
 import { colors, radii, spacing, typography } from "../theme";
 
-export function WeeklyCoachScreen({ report, status, error }: { readonly report?: WeeklyCoachReport; readonly status: RequestStatus; readonly error?: FlowError }) {
+export function WeeklyCoachScreen({ report, status, error, onRetry }: { readonly report?: WeeklyCoachReport; readonly status: RequestStatus; readonly error?: FlowError; readonly onRetry?: () => void }) {
   const evidenceCount = report ? report.evidence.mealsLogged + report.evidence.workoutsCompleted + report.evidence.weightLogs + report.evidence.wellnessCheckIns + report.evidence.bodyCheckIns : 0;
   const hasEvidence = evidenceCount > 0;
 
@@ -20,7 +20,7 @@ export function WeeklyCoachScreen({ report, status, error }: { readonly report?:
         </View>
         <TrustBuddy size={104} pose="coach" />
       </View>
-      {error ? <FlowStatusCard error={error} /> : null}
+      {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
       {status === "loading" && !report ? <CoachCard title="이번 주 기록을 정리하고 있어요" eyebrow="잠시만요"><Text style={styles.body}>반복된 패턴과 회복 신호를 함께 확인해요.</Text></CoachCard> : null}
       {report && hasEvidence ? (
         <>
@@ -39,7 +39,7 @@ export function WeeklyCoachScreen({ report, status, error }: { readonly report?:
           <CoachCard title="이번 주 초점" eyebrow="한 번에 많이 바꾸지 않기" tone="warm">
             {report.focusItems.map((item) => <Text key={item} style={styles.listItem}>• {item}</Text>)}
           </CoachCard>
-          <CoachCard title="다음 주 세 가지" eyebrow="실행 계획">
+          <CoachCard title="다음 주에 해 볼 것" eyebrow="실행 계획">
             {report.nextWeekActions.map((item, index) => (
               <View key={item} style={styles.actionRow}><View style={styles.actionNumber}><Text style={styles.actionNumberText}>{index + 1}</Text></View><Text style={styles.actionText}>{item}</Text></View>
             ))}

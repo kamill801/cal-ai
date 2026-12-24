@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.coach_common import korea_today
 
 
 client = TestClient(app)
@@ -270,7 +273,7 @@ def test_weekly_coach_combines_nutrition_training_recovery_and_body_context() ->
         },
     )
 
-    response = client.get(f"/v1/profiles/{profile_id}/weekly-coach")
+    response = client.get(f"/v1/profiles/{profile_id}/weekly-coach?logged_on=2026-07-22")
 
     assert response.status_code == 200
     body = response.json()
@@ -281,6 +284,30 @@ def test_weekly_coach_combines_nutrition_training_recovery_and_body_context() ->
     assert body["next_week_actions"]
     assert body["evidence"]["workouts_completed"] == 1
     assert body["safety_note"]
+
+
+def test_weekly_coach_counts_a_workout_that_stopped_early() -> None:
+    profile_id = create_profile()
+    plan = client.post(f"/v1/profiles/{profile_id}/workout-plans/generate").json()
+    day = plan["days"][0]
+    saved = client.post(
+        f"/v1/profiles/{profile_id}/workout-sessions",
+        json={
+            "plan_id": plan["id"], "workout_day_id": day["id"], "performed_on": "2026-07-20", "duration_minutes": 20,
+            "completed_exercise_ids": [day["exercises"][0]["id"]],
+        },
+    ).json()
+    assert saved["completed"] is False
+
+    body = client.get(f"/v1/profiles/{profile_id}/weekly-coach?logged_on=2026-07-22").json()
+    assert body["evidence"]["workouts_completed"] == 1
+    assert not any("운동 수행 기록이 없어" in item for item in body["focus_items"])
+
+
+def log_weight_on(profile_id: str, days_ago: int, weight_kg: float) -> None:
+    logged_on = (korea_today() - timedelta(days=days_ago)).isoformat()
+    response = client.post(f"/v1/profiles/{profile_id}/weight-logs", json={"logged_on": logged_on, "weight_kg": weight_kg})
+    assert response.status_code == 200
 
 
 def test_target_adjustment_waits_for_evidence_and_requires_confirmation() -> None:
@@ -310,14 +337,18 @@ def test_target_adjustment_waits_for_evidence_and_requires_confirmation() -> Non
             },
         )
         assert response.status_code == 200
-    for logged_on, weight_kg in (("2026-07-13", 82.0), ("2026-07-20", 82.1)):
-        response = client.post(
-            f"/v1/profiles/{profile_id}/weight-logs",
-            json={"logged_on": logged_on, "weight_kg": weight_kg},
-        )
-        assert response.status_code == 200
+    # Two weigh-ins a day apart, or from last season, say nothing about the current target.
+    for days_ago, weight_kg in ((200, 90.0), (1, 82.0), (0, 82.1)):
+        log_weight_on(profile_id, days_ago, weight_kg)
+    assert client.get(f"/v1/profiles/{profile_id}/progress").json()["target_adjustment"]["status"] == "insufficient_data"
+    log_weight_on(profile_id, 10, 82.0)
 
     suggestion = client.get(f"/v1/profiles/{profile_id}/progress").json()["target_adjustment"]
     assert suggestion["status"] == "suggested"
-    assert suggestion["calorie_delta"] == -100
+    assert suggestion["calorie_delta"] == -100 and "100kcal 낮추는" in suggestion["reason"]
     assert suggestion["requires_confirmation"] is True
+
+    # Accepting it starts a new observation period instead of offering another cut at once.
+    target = client.get(f"/v1/profiles/{profile_id}/settings").json()["target"]
+    client.put(f"/v1/profiles/{profile_id}/target", json={**target, "calories_kcal": suggestion["proposed_calories_kcal"]})
+    assert client.get(f"/v1/profiles/{profile_id}/progress").json()["target_adjustment"]["status"] == "insufficient_data"

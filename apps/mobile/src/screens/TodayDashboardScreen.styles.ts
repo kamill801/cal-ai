@@ -249,27 +249,24 @@ export const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8
   },
-  mealAction: {
+  addRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    minHeight: 44,
-    paddingHorizontal: 12,
-    borderColor: homeColors.outline,
-    borderWidth: 1,
-    borderRadius: 6
+    gap: 8,
+    marginTop: 8
   },
-  mealActionText: {
+  mealGroup: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    paddingTop: 12,
+    paddingBottom: 6,
+    borderTopWidth: 1,
+    borderTopColor: homeColors.line
+  },
+  mealGroupTitle: {
     color: homeColors.brand,
     fontSize: 12,
-    fontWeight: "700"
-  },
-  deleteText: {
-    color: homeColors.muted
-  },
-  disabled: {
-    opacity: 0.5
+    fontWeight: "800"
   },
   emptyState: {
     gap: 4,
@@ -281,7 +278,7 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingTop: 12,
+    paddingVertical: 12,
     borderTopWidth: 1,
     borderTopColor: homeColors.line
   },

@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Callable
 from typing import Protocol
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -278,7 +279,7 @@ def call_openai_responses(payload: dict[str, object], api_key: str) -> str:
         if exc.code in {401, 403}:
             raise AnalysisProviderConfigurationError("openai_api_key_rejected") from exc
         raise AnalysisProviderUnavailableError(f"openai_http_{exc.code}") from exc
-    except (URLError, TimeoutError, OSError) as exc:
+    except (URLError, TimeoutError, OSError, HTTPException) as exc:
         raise AnalysisProviderUnavailableError("openai_transport_failed") from exc
     except ValidationError as exc:
         raise StructuredOutputMalformedError("openai_response_malformed") from exc

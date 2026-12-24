@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.schemas import ImageUploadRequest
+from app.services.coach_common import korea_today
 from app.services.coach_repository import get_coach_repository
 from app.services.persistence import get_persistence_repository
 
@@ -551,7 +552,7 @@ def test_low_recovery_blocks_workout_load_increase() -> None:
     exercise = day["exercises"][0]
     client.post(
         f"/v1/profiles/{profile_id}/wellness-check-ins",
-        json={"logged_on": "2026-08-26", "energy": 2, "sleep_quality": 2, "soreness": 4},
+        json={"logged_on": korea_today().isoformat(), "energy": 2, "sleep_quality": 2, "soreness": 4},
     )
 
     client.post(

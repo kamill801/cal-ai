@@ -21,6 +21,8 @@ export interface AuthSessionState {
   signInWithApple(): Promise<void>;
   signInWithEmail(email: string, password: string): Promise<void>;
   signOut(): Promise<boolean>;
+  /** The current sign-in, renewed first when its token has run out. */
+  currentSession(): Promise<Session | undefined>;
 }
 
 export function useAuthSession(): AuthSessionState {
@@ -152,7 +154,9 @@ export function useAuthSession(): AuthSessionState {
       try {
         const { error: signOutError } = await client.auth.signOut({ scope: "local" });
         if (signOutError) {
-          throw signOutError;
+          // Offline, the library reports an error although this phone is already signed out.
+          const { data, error: sessionError } = await client.auth.getSession();
+          if (data.session || sessionError) throw signOutError;
         }
         return true;
       } catch {
@@ -160,6 +164,13 @@ export function useAuthSession(): AuthSessionState {
         return false;
       } finally {
         setLoading(false);
+      }
+    },
+    async currentSession() {
+      try {
+        return (await client?.auth.getSession())?.data.session ?? undefined;
+      } catch {
+        return undefined;
       }
     }
   };

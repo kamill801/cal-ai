@@ -3,9 +3,12 @@ import { Camera, Check, ChevronDown, ChevronRight, Flag, Moon, type LucideIcon }
 import { useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { CalAiApiClient } from "../api";
 import { FlowStatusCard } from "../components/FlowStatusCard";
+import { NutritionTrendCard } from "../components/NutritionTrendCard";
 import { ProgressWeightTrend, progressColors } from "../components/ProgressWeightTrend";
 import { TrustBuddy } from "../components/TrustBuddy";
+import { OutlineButton } from "../components/ui";
 import { useAndroidKeyboardReveal } from "../components/useAndroidKeyboardReveal";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
 import { colors, freshGreen, radii, shadows, spacing, typography } from "../theme";
@@ -18,10 +21,13 @@ const BODY_PHOTO_VIEWS: ReadonlyArray<{ readonly value: BodyPhotoView; readonly 
   { value: "back", label: "후면", description: "카메라를 등지고 촬영해요" }
 ];
 
-export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bodyPhotoEnabled, onOpenSafety, onLogWeight, onLogWellness, onCaptureBody, onPickBody }: { readonly progress?: ProgressSummary; readonly latestBodyCheckIn?: BodyCheckIn; readonly status: RequestStatus; readonly error?: FlowError; readonly bodyPhotoEnabled: boolean; readonly onOpenSafety: () => void; readonly onLogWeight: (weightKg: number) => void; readonly onLogWellness: (input: { energy: number; sleepQuality: number; soreness: number }) => void; readonly onCaptureBody: (consentToAiAnalysis: true, view: BodyPhotoView) => void; readonly onPickBody: (consentToAiAnalysis: true, view: BodyPhotoView) => void }) {
+type WellnessInput = { energy: number; sleepQuality: number; soreness: number };
+
+export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bodyPhotoEnabled, trend, onRetry, onOpenGoals, onOpenSafety, onLogWeight, onLogWellness, onCaptureBody, onPickBody }: { readonly progress?: ProgressSummary; readonly latestBodyCheckIn?: BodyCheckIn; readonly status: RequestStatus; readonly error?: FlowError; readonly bodyPhotoEnabled: boolean; readonly trend?: { readonly api: CalAiApiClient; readonly profileId: string; readonly today: string; readonly refreshKey: unknown }; readonly onRetry?: () => void; readonly onOpenGoals?: (proposedKcal?: number) => void; readonly onOpenSafety: () => void; readonly onLogWeight: (weightKg: number) => Promise<boolean>; readonly onLogWellness: (input: WellnessInput) => Promise<boolean>; readonly onCaptureBody: (consentToAiAnalysis: true, view: BodyPhotoView) => void; readonly onPickBody: (consentToAiAnalysis: true, view: BodyPhotoView) => void }) {
   const [energy, setEnergy] = useState(3);
   const [sleepQuality, setSleepQuality] = useState(3);
   const [soreness, setSoreness] = useState(2);
+  const [savedWellness, setSavedWellness] = useState<WellnessInput>();
   const [bodyAnalysisConsent, setBodyAnalysisConsent] = useState(false);
   const [selectedBodyView, setSelectedBodyView] = useState<BodyPhotoView>("front");
   const { top } = useSafeAreaInsets();
@@ -42,9 +48,10 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
           <TrustBuddy size={60} pose="progress" />
         </View>
       </View>
-      {error ? <FlowStatusCard error={error} /> : null}
+      {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
 
       <ProgressWeightTrend progress={progress} loading={loading} onLogWeight={onLogWeight} onWeightInputFocus={focusSection} />
+      {trend ? <NutritionTrendCard {...trend} /> : null}
 
       <View style={styles.disclosures}>
         <ProgressDisclosure icon={Moon} title="회복 상태" detail="체크인">
@@ -55,12 +62,14 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
           <TouchableOpacity
             style={[styles.primaryButton, loading && styles.buttonDisabled]}
             disabled={loading}
-            onPress={() => onLogWellness({ energy, sleepQuality, soreness })}
+            onPress={() => { const input = { energy, sleepQuality, soreness }; void onLogWellness(input).then((ok) => { if (ok) setSavedWellness(input); }); }}
             accessibilityRole="button"
             accessibilityState={{ disabled: loading }}
           >
             <Text style={styles.primaryButtonText}>오늘 상태 저장</Text>
           </TouchableOpacity>
+          {savedWellness?.energy === energy && savedWellness.sleepQuality === sleepQuality && savedWellness.soreness === soreness
+            ? <Text style={styles.scoreGuide} accessibilityLiveRegion="polite">오늘 상태를 저장했어요.</Text> : null}
         </ProgressDisclosure>
 
         {bodyPhotoEnabled ? (
@@ -150,6 +159,7 @@ export function ProgressScreen({ progress, latestBodyCheckIn, status, error, bod
               ) : null}
               <Text style={styles.body}>{targetAdjustment.reason}</Text>
               {targetAdjustment.requiresConfirmation ? <Text style={styles.safety}>자동으로 바꾸지 않아요. 목표 변경은 사용자가 확인한 뒤에만 적용됩니다.</Text> : null}
+              {onOpenGoals ? <OutlineButton label={targetAdjustment.proposedCaloriesKcal ? `${targetAdjustment.proposedCaloriesKcal.toLocaleString()}kcal로 바꾸러 가기` : "목표 확인하고 바꾸기"} onPress={() => onOpenGoals(targetAdjustment.proposedCaloriesKcal)} /> : null}
             </>
           ) : <Text style={styles.body}>{loading ? "목표를 불러오는 중이에요." : "목표 정보를 확인할 수 없어요."}</Text>}
         </ProgressDisclosure>

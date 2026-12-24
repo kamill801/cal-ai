@@ -16,13 +16,13 @@ const code = ts.transpileModule(handlers.join("\n"), { compilerOptions: { target
 function harness() {
   const draft = { load: "22.5", reps: "8", completed: true };
   const context = {
-    session: { planId: "plan-a", day: { id: "day-a" } }, nextDay: { id: "day-b", exercises: [] },
+    session: { planId: "plan-a", day: { id: "day-a" }, key: "workout-1", added: [] }, nextDay: { id: "day-b", exercises: [] },
     plan: { id: "plan-a" }, refreshPending: false, savingRef: { current: false }, completedSets: 1,
     validDuration: true, hasInvalidSet: false, duration: "30", intensity: undefined,
-    drafts: { squat: [draft] }, performance: [{ exerciseId: "squat" }], scroll: { current: null },
+    drafts: { squat: [draft] }, performance: [{ exerciseId: "squat" }], sessionExercises: [], sessionNote: "", performedOn: "2026-12-24", notes: {}, scroll: { current: null },
     onStart() {}, onComplete: async () => true
   };
-  for (const name of ["Drafts", "Session", "Rest", "Efforts", "Finishing", "Discarding", "OpenExercise", "Saved", "Saving", "Duration", "DurationEdited", "Intensity"]) {
+  for (const name of ["Drafts", "Session", "Rest", "Efforts", "Finishing", "Discarding", "OpenExercise", "Saved", "Saving", "Duration", "DurationEdited", "Intensity", "Notes", "ChosenDay", "Resumed"]) {
     const key = name[0].toLowerCase() + name.slice(1);
     context[`set${name}`] = (value) => { context[key] = value; };
   }
@@ -58,4 +58,19 @@ test("pending refresh blocks both session start and a duplicate save", async () 
   state.startWorkout();
   assert.equal(state.session, undefined);
   assert.equal(state.drafts.squat[0].completed, true);
+});
+
+test("a retried save repeats the same key and sends exercises added during the workout", async () => {
+  const state = harness();
+  const sent = [];
+  state.sessionExercises = [{ id: "added-1", catalogId: "x", sets: 3, reps: "8-12회", restSeconds: 90 }];
+  state.sessionNote = "  어깨 뻐근  ";
+  state.onComplete = async (input) => { sent.push(input); return sent.length > 1; };
+  await state.saveWorkout();
+  await state.saveWorkout();
+  assert.deepEqual(sent.map((input) => input.idempotencyKey), ["workout-1", "workout-1"]);
+  assert.equal(sent[1].sessionExercises[0].id, "added-1");
+  assert.equal(sent[1].note, "어깨 뻐근");
+  assert.equal(sent[1].performedOn, "2026-12-24");
+  assert.equal(state.session, undefined);
 });

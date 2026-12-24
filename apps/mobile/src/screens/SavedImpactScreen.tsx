@@ -11,22 +11,25 @@ export function SavedImpactScreen({
   analysis,
   photoSource,
   impact,
+  day,
   onDone
 }: {
   analysis: AnalysisResult;
   photoSource?: ImageSourcePropType;
   impact: SavedImpactViewModel;
+  /** The day the meal was saved on, when it is not today. */
+  day?: string;
   onDone: () => void;
 }) {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <View style={styles.header}>
         <Text style={styles.eyebrow}>저장 완료</Text>
-        <Text style={styles.title}>다음 식사 방향까지 정리했어요</Text>
+        <Text style={styles.title}>{day === undefined || day === "오늘" ? "다음 식사 방향까지 정리했어요" : `${day} 식사로 기록했어요`}</Text>
       </View>
       <MealPhotoFrame source={photoSource ?? scanPhotoSource} stageText={analysis.mealName} confidenceLabel={analysis.summary.confidenceLabel} confidenceGroup={analysis.summary.confidenceGroup} />
       <CalorieRange range={analysis.summary.calorieRange} compact />
-      <SavedImpact impact={impact} />
+      <SavedImpact impact={impact} day={day} />
       <TouchableOpacity activeOpacity={0.86} style={styles.primaryButton} onPress={onDone} accessibilityRole="button">
         <Text style={styles.primaryButtonText}>대시보드로 돌아가기</Text>
       </TouchableOpacity>

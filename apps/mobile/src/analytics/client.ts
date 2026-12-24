@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState, type AppStateStatus, type NativeEventSubscription } from "react-native";
 import { getApiBaseUrl } from "../api/config";
-import { ApiClientError } from "../api";
+import { ApiClientError, readAccessToken, type AccessToken } from "../api";
 import { ownerStorageKey } from "../session/ownerScope";
 import { sanitizeAnalyticsProperties, type AnalyticsEventInput, type AnalyticsEventPayload } from "./events";
 
@@ -22,7 +22,7 @@ export interface ForegroundHeartbeat {
   stop(): void;
 }
 
-export function createAnalyticsEventClient(baseUrl = getApiBaseUrl(), accessToken?: string, scope = "local", isAllowed: () => boolean = () => false, onConsentRequired?: () => void): AnalyticsEventClient {
+export function createAnalyticsEventClient(baseUrl = getApiBaseUrl(), accessToken?: AccessToken, scope = "local", isAllowed: () => boolean = () => false, onConsentRequired?: () => void): AnalyticsEventClient {
   const root = baseUrl.replace(/\/+$/, "");
   let sessionIdPromise: Promise<string | undefined> | undefined;
   let lastSessionTouchAt = 0;
@@ -48,6 +48,7 @@ export function createAnalyticsEventClient(baseUrl = getApiBaseUrl(), accessToke
   };
 
   const post = async (path: string, body: unknown): Promise<void> => {
+    const token = await readAccessToken(accessToken);
     if (!isAllowed()) return;
     let response: Response;
     try {
@@ -55,7 +56,7 @@ export function createAnalyticsEventClient(baseUrl = getApiBaseUrl(), accessToke
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
         body: JSON.stringify(body)
       });
