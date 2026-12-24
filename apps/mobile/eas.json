@@ -32,7 +32,14 @@
         "buildType": "app-bundle"
       },
       "ios": {
-        "image": "latest"
+        "image": "sdk-54"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascAppId": "6850271441"
       }
     }
   }

@@ -24,7 +24,7 @@
   - 처음 로그인할 때만 Apple이 이름을 주므로, 그때 계정에 저장한다.
 - `plugins/with-fmt-xcode26.cjs`: Xcode 26.4 이상에서 fmt 라이브러리가 컴파일되지 않는 문제를 고친다.
 - `eas.json`:
-  - `production` iOS는 최신 빌드 이미지(Xcode 26)를 쓴다.
+  - `production` iOS는 Expo SDK에 맞춘 빌드 이미지 `sdk-54`(Xcode 26.0)를 쓴다. `latest`는 Xcode 27.1로 바뀌어 2026-12-21 첫 빌드가 실패했다. Expo SDK를 올릴 때 함께 바꾼다.
   - `development` iOS는 시뮬레이터용이다.
 - 스토어 사전 점검(`check-store-build.mjs`)이 iOS production 빌드에서도 돈다. 번들 ID, 빌드 번호, Apple 로그인, 암호화 신고가 빠지면 빌드를 막는다.
 
@@ -39,7 +39,7 @@
    - Client IDs에 `com.trustfirstnutrition.app`을 넣는다.
    - 앱 안 네이티브 로그인만 쓰므로 Services ID와 비밀 키는 필요 없다.
    - 운영 설정 변경이므로 이 작업으로 따로 승인받는다.
-4. **App Store Connect 앱 만들기**:
+4. ~~App Store Connect 앱 만들기~~ (2026-12-21 완료, 이름 `말차`, Apple ID `6850271441`):
    - 이름(말차가 이미 쓰이고 있으면 부제를 붙인 이름), 기본 언어 한국어, 번들 ID, SKU를 정한다.
    - 만든 뒤 나오는 Apple ID(숫자)를 `eas.json`의 `submit.production.ios.ascAppId`에 넣는다.
 5. **계약·세금·은행**: 유료 앱 계약에 동의하고, 은행 계좌와 세금 정보를 입력한다. 구독 판매와 샌드박스 결제 테스트에 필요하다.

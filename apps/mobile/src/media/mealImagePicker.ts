@@ -1,7 +1,6 @@
 import * as ImagePicker from "expo-image-picker";
 import type { SelectedMealImage } from "../flow/scanToSaveFlow";
 import { ImagePreparationError, prepareImageForUpload } from "./imagePreparation";
-import { resolveImageContentType } from "./mealImageFile";
 
 export type MealImagePickerResult =
   | { readonly status: "selected"; readonly image: SelectedMealImage }
@@ -56,10 +55,6 @@ export async function captureMealImageWithCamera(): Promise<MealImagePickerResul
 async function createSelectedMealImage(asset: ImagePicker.ImagePickerAsset | undefined): Promise<MealImagePickerResult> {
   if (!asset) {
     return { status: "cancelled" };
-  }
-  const contentType = resolveImageContentType(asset.mimeType, asset.fileName ?? undefined, asset.uri);
-  if (!contentType) {
-    return { status: "unsupported_type" };
   }
 
   try {

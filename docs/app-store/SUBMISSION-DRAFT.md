@@ -140,7 +140,7 @@ The app is free with no in-app purchases in this version.
 - Apple 로그인 서버 알림 주소(한국 개발자 필수, 2026-01-01부터): `https://cal-ai-api.vercel.app/webhooks/apple-sign-in`
   - Identifiers의 App ID에서 Sign in with Apple을 설정할 때 넣는다.
   - 서버 변경을 운영에 배포한 뒤에만 동작한다.
-- 빌드: Xcode 26 / iOS 26 SDK 이상이어야 한다(2026-04-28부터). EAS `production` 프로필은 최신 이미지를 쓴다.
+- 빌드: Xcode 26 / iOS 26 SDK 이상이어야 한다(2026-04-28부터). EAS `production` 프로필은 `sdk-54` 이미지(Xcode 26.0)를 쓴다.
 
 ## 출처
 - App Review Guidelines: https://developer.apple.com/app-store/review/guidelines/
