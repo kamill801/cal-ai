@@ -91,7 +91,7 @@ test("mobile photo → confirmation → save → home → workout → progress �
   assert.equal(progress.latestWellness.sleepQuality, 4);
   assert.equal(reopenedHome.nutrition.consumed.caloriesKcal, 550);
   // Repeat is an explicit new meal, while retrying the original POST is not.
-  const repeated = await restored.repeatMealLog(profileId, home.meals[0].id, today);
+  const repeated = await restored.repeatMealLog(profileId, home.meals[0].id, today, "journey-repeat");
   assert.equal(repeated.dashboard.consumed.caloriesKcal, 1100);
   await restored.deleteMealLog(profileId, repeated.dashboard.meals[0].id);
   assert.equal((await restored.getCoachDashboard(profileId, today)).nutrition.consumed.caloriesKcal, 550);

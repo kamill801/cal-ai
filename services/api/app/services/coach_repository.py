@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import lru_cache, wraps
 from pathlib import Path
+from threading import local
 from typing import Protocol, TypeVar
 
 from pydantic import BaseModel
@@ -28,6 +29,20 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def one_connection(function: Callable[..., ModelT]) -> Callable[..., ModelT]:
+    """Screens read many record kinds; opening a database connection for each one is the slow part."""
+
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        scope = getattr(kwargs.get("repository"), "connection_scope", None)
+        if scope is None:
+            return function(*args, **kwargs)
+        with scope():
+            return function(*args, **kwargs)
+
+    return wrapper
 
 
 class CoachRepository(Protocol):
@@ -61,11 +76,26 @@ class CoachRepository(Protocol):
 
     def delete_profile(self, profile_id: str) -> bool: ...
 
+    def save_record(self, kind: str, value: ModelT) -> ModelT: ...
+
+    def replace_record(self, kind: str, value: ModelT) -> ModelT: ...
+
+    def get_record(self, profile_id: str, kind: str, record_id: str, model: type[ModelT]) -> ModelT | None: ...
+
+    def list_records(self, profile_id: str, kind: str, model: type[ModelT], *, latest: int | None = None) -> list[ModelT]: ...
+
+    def count_records_since(self, profile_ids: list[str], kind: str, since_iso: str) -> int: ...
+
+    def delete_record(self, profile_id: str, kind: str, record_id: str) -> bool: ...
+
+    def delete_records(self, profile_id: str, kind: str) -> int: ...
+
 
 class SqlCoachRepository:
     def __init__(self, location: str) -> None:
         self._location = location
         self._postgres = location.startswith(("postgres://", "postgresql://"))
+        self._shared = local()
         self._ensure_schema()
 
     def save_profile(self, profile: CoachProfile) -> CoachProfile:
@@ -174,6 +204,69 @@ class SqlCoachRepository:
             conn.execute(self._sql("delete from coach_profiles where profile_id = ?"), (profile_id,))
         return True
 
+    # Newer record kinds share coach_events, so account and profile deletion already cover them.
+    def save_record(self, kind: str, value: ModelT) -> ModelT:
+        return self._save_event(kind, value)
+
+    def replace_record(self, kind: str, value: ModelT) -> ModelT:
+        with self._connection() as conn:
+            conn.execute(
+                self._sql(
+                    "insert into coach_events (event_id, profile_id, event_type, payload_json, created_at) values (?, ?, ?, ?, ?) "
+                    "on conflict(event_id) do update set payload_json = excluded.payload_json "
+                    "where coach_events.profile_id = excluded.profile_id and coach_events.event_type = excluded.event_type"
+                ),
+                (str(getattr(value, "id")), str(getattr(value, "profile_id")), kind, self._dump(value), str(getattr(value, "created_at"))),
+            )
+        return value
+
+    def get_record(self, profile_id: str, kind: str, record_id: str, model: type[ModelT]) -> ModelT | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                self._sql("select payload_json from coach_events where event_id = ? and profile_id = ? and event_type = ?"),
+                (record_id, profile_id, kind),
+            ).fetchone()
+        return model.model_validate_json(row["payload_json"]) if row else None
+
+    def list_records(self, profile_id: str, kind: str, model: type[ModelT], *, latest: int | None = None) -> list[ModelT]:
+        if latest is None:
+            return self._list_events(profile_id, kind, model)
+        with self._connection() as conn:
+            rows = conn.execute(
+                self._sql(
+                    "select payload_json from coach_events where profile_id = ? and event_type = ? "
+                    "order by created_at desc, event_id desc limit ?"
+                ),
+                (profile_id, kind, latest),
+            ).fetchall()
+        return [model.model_validate_json(row["payload_json"]) for row in reversed(rows)]
+
+    def count_records_since(self, profile_ids: list[str], kind: str, since_iso: str) -> int:
+        if not profile_ids:
+            return 0
+        marks = ", ".join("?" for _ in profile_ids)
+        with self._connection() as conn:
+            row = conn.execute(
+                self._sql(f"select count(*) as total from coach_events where profile_id in ({marks}) and event_type = ? and created_at >= ?"),
+                (*profile_ids, kind, since_iso),
+            ).fetchone()
+        return int(row["total"])
+
+    def delete_record(self, profile_id: str, kind: str, record_id: str) -> bool:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                self._sql("delete from coach_events where event_id = ? and profile_id = ? and event_type = ?"),
+                (record_id, profile_id, kind),
+            )
+        return cursor.rowcount > 0
+
+    def delete_records(self, profile_id: str, kind: str) -> int:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                self._sql("delete from coach_events where profile_id = ? and event_type = ?"), (profile_id, kind)
+            )
+        return max(0, cursor.rowcount)
+
     def _save_event(self, event_type: str, value: ModelT) -> ModelT:
         event_id = str(getattr(value, "id"))
         profile_id = str(getattr(value, "profile_id"))
@@ -207,7 +300,34 @@ class SqlCoachRepository:
                 conn.execute(statement)
 
     @contextmanager
+    def connection_scope(self) -> Iterator[None]:
+        """Reuse one connection in this thread. Every statement block still commits on its own."""
+        if getattr(self._shared, "connection", None) is not None:
+            yield
+            return
+        with self._open_connection() as conn:
+            self._shared.connection = conn
+            try:
+                yield
+            finally:
+                self._shared.connection = None
+
+    @contextmanager
     def _connection(self) -> Iterator[object]:
+        shared = getattr(self._shared, "connection", None)
+        if shared is None:
+            with self._open_connection() as conn:
+                yield conn
+            return
+        try:
+            yield shared
+            shared.commit()
+        except BaseException:
+            shared.rollback()
+            raise
+
+    @contextmanager
+    def _open_connection(self) -> Iterator[object]:
         if not self._postgres:
             try:
                 with sqlite3.connect(self._location) as conn:
@@ -222,7 +342,8 @@ class SqlCoachRepository:
         except ImportError as exc:
             raise PersistenceError("persistence_unavailable") from exc
         try:
-            with psycopg.connect(self._location, row_factory=dict_row) as conn:
+            # Pooled Neon connections move between servers, so never rely on prepared statements.
+            with psycopg.connect(self._location, row_factory=dict_row, prepare_threshold=None) as conn:
                 yield conn
         except psycopg.Error as exc:
             raise PersistenceError("persistence_unavailable") from exc

@@ -524,7 +524,7 @@ async function expectCoachContractsMap(): Promise<void> {
     const plan = await client.generateWorkoutPlan("profile-1");
     const history = await client.getWorkoutHistory("profile-1");
     const meals = await client.getMealLogs("profile-1");
-    const repeated = await client.repeatMealLog("profile-1", "meal-log-1", "2026-07-20");
+    const repeated = await client.repeatMealLog("profile-1", "meal-log-1", "2026-07-20", "smoke-repeat-key");
     const mealDeletion = await client.deleteMealLog("profile-1", "meal-log-1");
     const deletion = await client.deleteProfile("profile-1");
     if (dashboard.nutrition.remaining.proteinG !== 88 || dashboard.training.nextWorkoutTitle !== "전신 B") {

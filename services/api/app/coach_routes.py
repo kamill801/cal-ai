@@ -28,22 +28,21 @@ from app.coach_schemas import (
 )
 from app.schemas import ApiErrorDetail, SavedImpactResponse
 from app.services.coach import (
-    CoachNotFoundError,
-    CoachValidationError,
     create_body_check_in,
     dashboard_today,
     delete_meal_log,
-    generate_workout_plan,
     meal_log_history,
     log_weight,
     log_wellness,
-    log_workout_session,
     progress,
     repeat_meal_log,
     weekly_coach,
-    workout_history,
 )
+from app.services.coach_common import CoachNotFoundError, CoachValidationError
+from app.services.training import MAX_CUSTOM_EXERCISES, MAX_ROUTINES, current_plan, generate_workout_plan, log_workout_session, workout_history
+from app.training_schemas import WorkoutPlanOptions
 from app.services.coach_repository import CoachRepository, get_coach_repository
+from app.services.diary import profile_meal_records
 from app.services.analytics_repository import get_analytics_repository
 from app.services.analysis_provider import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError, StructuredOutputMalformedError
 from app.services.body_analysis_provider import get_body_analysis_provider
@@ -118,7 +117,7 @@ def delete_profile_data(
 
         owner_id = getattr(request.state, "user_id", None)
         body_image_ids = [item.image_upload_id for item in repository.list_body_check_ins(profile_id)]
-        meal_logs = [record for record in meals.list_meal_logs() if record.request.profile_id == profile_id]
+        meal_logs = profile_meal_records(profile_id, repository, meals)
         image_records = meals.list_profile_image_uploads(
             profile_id,
             owner_id=owner_id,
@@ -345,10 +344,11 @@ def create_body_photo_check_in(
 @router.post("/{profile_id}/workout-plans/generate", response_model=WorkoutPlanResponse)
 def create_workout_plan(
     profile_id: str,
+    options: WorkoutPlanOptions | None = None,
     repository: CoachRepository = Depends(authorized_coach_repository),
 ) -> WorkoutPlanResponse:
     try:
-        return generate_workout_plan(profile_id, repository=repository)
+        return generate_workout_plan(profile_id, repository=repository, options=options)
     except CoachNotFoundError as exc:
         raise _not_found(exc) from exc
     except PersistenceError as exc:
@@ -361,7 +361,7 @@ def get_workout_plan(
     repository: CoachRepository = Depends(authorized_coach_repository),
 ) -> WorkoutPlanResponse:
     try:
-        plan = repository.get_workout_plan(profile_id)
+        plan = current_plan(profile_id, repository=repository)
         if plan is None:
             raise CoachNotFoundError("workout_plan_not_found")
         return plan
@@ -390,7 +390,7 @@ def create_workout_session(
 @router.get("/{profile_id}/workout-history", response_model=WorkoutHistoryResponse)
 def get_workout_history(
     profile_id: str,
-    limit: int = Query(default=6, ge=1, le=30),
+    limit: int = Query(default=6, ge=1, le=100),
     repository: CoachRepository = Depends(authorized_coach_repository),
 ) -> WorkoutHistoryResponse:
     try:
@@ -418,11 +418,12 @@ def get_progress(
 @router.get("/{profile_id}/weekly-coach", response_model=WeeklyCoachResponse)
 def get_weekly_coach(
     profile_id: str,
+    logged_on: date | None = None,
     repository: CoachRepository = Depends(authorized_coach_repository),
     meals: PersistenceRepository = Depends(meal_repository),
 ) -> WeeklyCoachResponse:
     try:
-        return weekly_coach(profile_id, repository=repository, meal_repository=meals)
+        return weekly_coach(profile_id, repository=repository, meal_repository=meals, logged_on=logged_on)
     except CoachNotFoundError as exc:
         raise _not_found(exc) from exc
     except PersistenceError as exc:
@@ -437,6 +438,9 @@ def _not_found(exc: CoachNotFoundError) -> HTTPException:
         "workout_day_not_found": "운동 일정을 찾을 수 없어요. 계획을 다시 확인해 주세요.",
         "workout_exercise_not_found": "운동 계획에 없는 종목이 포함되어 있어요. 계획을 다시 불러와 주세요.",
         "meal_log_not_found": "식사 기록을 찾을 수 없어요. 목록을 새로 불러와 주세요.",
+        "exercise_not_found": "운동을 찾을 수 없어요. 목록을 새로 불러와 주세요.",
+        "routine_not_found": "루틴을 찾을 수 없어요. 목록을 새로 불러와 주세요.",
+        "workout_session_not_found": "운동 기록을 찾을 수 없어요. 목록을 새로 불러와 주세요.",
     }
     return _error(404, code, messages.get(code, "요청한 코칭 데이터를 찾을 수 없어요."), False, "not_found")
 
@@ -450,7 +454,11 @@ def _validation_error(exc: CoachValidationError) -> HTTPException:
     messages = {
         "workout_performance_not_completed": "수행값은 완료로 체크한 운동에만 기록할 수 있어요.",
         "workout_performance_duplicate": "같은 종목이 두 번 포함되어 있어요.",
-        "workout_set_measure_invalid": "이 종목의 기록 단위(횟수 또는 초)를 다시 확인해 주세요.",
+        "workout_set_measure_invalid": "이 종목의 기록 단위(횟수 또는 시간)를 다시 확인해 주세요.",
+        "exercise_name_taken": "같은 이름의 운동이 이미 있어요.",
+        "exercise_measure_mismatch": "이 운동에 맞는 목표 단위(회, 초, 분)로 적어 주세요.",
+        "custom_exercise_limit_reached": f"내 운동은 {MAX_CUSTOM_EXERCISES}개까지 만들 수 있어요.",
+        "routine_limit_reached": f"루틴은 {MAX_ROUTINES}개까지 만들 수 있어요.",
     }
     return _error(422, code, messages.get(code, "입력값을 다시 확인해 주세요."), False, "validation")
 

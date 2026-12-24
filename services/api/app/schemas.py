@@ -139,6 +139,7 @@ class DashboardMeal(BaseModel):
     calories_kcal: int
     confidence_label: Literal["high", "medium_high", "medium", "low", "manual"]
     nutrition: NutritionTarget | None = None
+    eaten_at: str | None = None
 
 
 class NutrientGap(BaseModel):

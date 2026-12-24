@@ -1,16 +1,22 @@
-import type { CoachDashboard, DashboardMeal, DashboardTodayResponse, MealType } from "@cal-ai/shared";
-import { Camera, ChevronDown, ChevronRight, CreditCard, ImageIcon, Info, RotateCcw, ShieldCheck, Soup, Trash2 } from "lucide-react-native";
+import type { CoachDashboard, DashboardMeal, DashboardTodayResponse, FastingRecord, WaterDay } from "@cal-ai/shared";
+import { Camera, ChevronDown, ChevronRight, CreditCard, ImageIcon, Info, Pencil, RotateCcw, ShieldCheck, Soup, Star, Target, Trash2 } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
+import type { CalAiApiClient } from "../api";
 import { confidenceLabelText } from "../components/ConfidencePill";
+import { FastingCard } from "../components/FastingCard";
 import { FlowStatusCard } from "../components/FlowStatusCard";
 import { TrustBuddy } from "../components/TrustBuddy";
+import { OutlineButton } from "../components/ui";
+import { WaterCard } from "../components/WaterCard";
+import { WeekStrip } from "../components/WeekStrip";
+import { dayTitle, mealTypeOptions } from "../flow/diary";
 import type { FlowError, RequestStatus } from "../flow/scanToSaveFlow";
 import { todayDashboard as initialDashboard } from "../mockData";
 import { freshGreen } from "../theme";
+import type { MealEntryMode } from "./MealEntryScreen";
 import { homeColors, styles } from "./TodayDashboardScreen.styles";
 
-const mealTypeLabels: Record<MealType, string> = { breakfast: "아침", lunch: "점심", dinner: "저녁", snack: "간식" };
 const macroFields = [
   { key: "proteinG", label: "단백질", color: freshGreen.indicator },
   { key: "carbsG", label: "탄수화물", color: homeColors.carb },
@@ -27,10 +33,14 @@ export function TodayDashboardScreen({
   onPickMeal,
   onOpenSafety,
   onOpenPlan,
+  onRetry,
   onRepeatMeal,
   onDeleteMeal,
+  onEditMeal,
+  onFavoriteMeal,
   status,
-  error
+  error,
+  diary
 }: {
   readonly dashboard: DashboardTodayResponse;
   readonly coachDashboard?: CoachDashboard;
@@ -39,18 +49,39 @@ export function TodayDashboardScreen({
   readonly onOpenSafety: () => void;
   /** Absent where Pro is not offered (first iOS release). */
   readonly onOpenPlan?: () => void;
+  /** Reads the records again after they could not be loaded. */
+  readonly onRetry?: () => void;
   readonly onRepeatMeal: (mealLogId: string) => void;
   readonly onDeleteMeal: (mealLogId: string, mealName: string) => void;
+  readonly onEditMeal?: (meal: DashboardMeal) => void;
+  readonly onFavoriteMeal?: (meal: DashboardMeal) => void;
   readonly status: RequestStatus;
   readonly error?: FlowError;
+  /** The day being viewed and the records that are not photos. Absent until a profile exists. */
+  readonly diary?: {
+    readonly api: CalAiApiClient;
+    readonly profileId: string;
+    readonly date: string;
+    readonly today: string;
+    readonly loggedDays: readonly string[];
+    readonly onSelectDate: (date: string) => void;
+    readonly onAddMeal: (mode: MealEntryMode) => void;
+    readonly onWater: (water: WaterDay, date: string) => void;
+    readonly onFasting: (current: FastingRecord | undefined) => void;
+    readonly onOpenGoals: () => void;
+  };
 }) {
   // The reducer can update the seed target before it has a real dashboard, but keeps the seed meals by reference.
-  const savedDashboard = dashboard.meals === initialDashboard.meals ? undefined : dashboard;
+  // It also holds one fixed day, which must not stand in for another day that is still loading.
+  const savedDashboard = dashboard.meals === initialDashboard.meals || (diary && dashboard.date !== diary.date) ? undefined : dashboard;
   const snapshot = coachDashboard?.nutrition ?? savedDashboard;
   const date = formatDashboardDate(coachDashboard?.date ?? savedDashboard?.date);
   const consumed = snapshot?.consumed;
   const target = snapshot?.target;
   const remaining = coachDashboard?.nutrition.remaining.caloriesKcal ?? (target && consumed ? Math.max(0, target.caloriesKcal - consumed.caloriesKcal) : undefined);
+  const over = target && consumed ? Math.max(0, consumed.caloriesKcal - target.caloriesKcal) : 0;
+  const isToday = !diary || diary.date === diary.today;
+  const title = diary ? dayTitle(diary.date, diary.today) : "오늘";
   const proteinRemaining = coachDashboard?.nutrition.remaining.proteinG ?? (target && consumed ? Math.max(0, target.proteinG - consumed.proteinG) : undefined);
   const meals = coachDashboard?.meals ?? savedDashboard?.meals;
   const hasRecords = meals !== undefined && (meals.length > 0 || (consumed?.caloriesKcal ?? 0) > 0 || (consumed?.proteinG ?? 0) > 0);
@@ -66,21 +97,22 @@ export function TodayDashboardScreen({
         <View style={styles.masthead}>
           <View style={styles.mastheadCopy}>
             {date ? <Text style={styles.date}>{date}</Text> : null}
-            <Text style={styles.title} accessibilityRole="header">오늘</Text>
+            <Text style={styles.title} accessibilityRole="header">{title}</Text>
           </View>
           <TrustBuddy size={70} pose="meal" />
         </View>
+        {diary ? <WeekStrip date={diary.date} today={diary.today} loggedDays={diary.loggedDays} onSelect={diary.onSelectDate} /> : null}
 
         <View style={styles.summary}>
-          <Text style={styles.metricTitle}>오늘 남은 칼로리</Text>
+          <Text style={styles.metricTitle}>{over ? "목표보다 더 먹은 칼로리" : isToday ? "오늘 남은 칼로리" : "남은 칼로리"}</Text>
           <Text style={styles.kcal}>
-            {formatNumber(remaining)} <Text style={styles.kcalUnit}>kcal</Text>
+            {formatNumber(over || remaining)} <Text style={styles.kcalUnit}>kcal</Text>
           </Text>
           <View style={styles.energyNote}>
             <Text style={styles.metricNote}>섭취 <Text style={styles.metricStrong}>{formatNumber(consumed?.caloriesKcal)}</Text> kcal</Text>
             <Text style={styles.metricNote}>목표 {formatNumber(target?.caloriesKcal)} kcal</Text>
           </View>
-          <NutritionProgress label="오늘 칼로리 섭취 진행률" consumed={consumed?.caloriesKcal} target={target?.caloriesKcal} />
+          <NutritionProgress label={`${title} 칼로리 섭취 진행률`} consumed={consumed?.caloriesKcal} target={target?.caloriesKcal} />
           <View style={styles.macros}>
             {macroFields.map(({ key, label, color }) => (
               <View key={key} style={styles.macro}>
@@ -88,7 +120,7 @@ export function TodayDashboardScreen({
                 <Text style={styles.macroValue}>
                   {formatNumber(consumed?.[key])}g <Text style={styles.macroGoal}>/ {formatNumber(target?.[key])}g</Text>
                 </Text>
-                <NutritionProgress label={`오늘 ${label} 섭취 진행률`} consumed={consumed?.[key]} target={target?.[key]} color={color} compact />
+                <NutritionProgress label={`${title} ${label} 섭취 진행률`} consumed={consumed?.[key]} target={target?.[key]} color={color} compact />
               </View>
             ))}
           </View>
@@ -103,32 +135,54 @@ export function TodayDashboardScreen({
             <ImageIcon color={homeColors.brand} size={18} />
           </TouchableOpacity>
         </View>
+        {diary ? (
+          <View style={styles.addRow}>
+            <OutlineButton grow label="글로 계산" accessibilityLabel="먹은 음식을 글로 써서 칼로리 계산" onPress={() => diary.onAddMeal("text")} />
+            <OutlineButton grow label="내 음식" accessibilityLabel="자주 먹는 음식에서 골라 기록" onPress={() => diary.onAddMeal("library")} />
+            <OutlineButton grow label="직접 입력" accessibilityLabel="영양값을 직접 입력해 기록" onPress={() => diary.onAddMeal("manual")} />
+          </View>
+        ) : null}
 
-        {error ? <FlowStatusCard error={error} /> : null}
+        {error ? <FlowStatusCard error={error} onRetry={onRetry} /> : null}
 
         <View style={styles.mealsSection}>
           <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle} accessibilityRole="header">오늘의 식사</Text>
-            {meals ? <Text style={styles.mealMeta}>{formatNumber(meals.length)}건{meals.length > 1 ? " · 최신순" : ""}</Text> : null}
+            <Text style={styles.sectionTitle} accessibilityRole="header">{isToday ? "오늘의 식사" : `${title}의 식사`}</Text>
+            {meals ? <Text style={styles.mealMeta}>{formatNumber(meals.length)}건</Text> : null}
           </View>
-          {meals?.map((meal) => (
-            <MealRow key={meal.id} meal={meal} disabled={status === "loading"} onRepeat={onRepeatMeal} onDelete={onDeleteMeal} />
-          ))}
+          {mealTypeOptions.map(({ value, label }) => {
+            const group = meals?.filter((meal) => meal.mealType === value) ?? [];
+            if (!group.length) return null;
+            return (
+              <View key={value}>
+                <View style={styles.mealGroup}>
+                  <Text style={styles.mealGroupTitle} accessibilityRole="header">{label}</Text>
+                  <Text style={styles.mealMeta}>{formatNumber(group.reduce((sum, meal) => sum + meal.caloriesKcal, 0))}kcal</Text>
+                </View>
+                {group.map((meal) => (
+                  <MealRow key={meal.id} meal={meal} disabled={status === "loading"} onRepeat={onRepeatMeal} onDelete={onDeleteMeal} onEdit={onEditMeal} onFavorite={onFavoriteMeal} />
+                ))}
+              </View>
+            );
+          })}
           {!meals?.length ? (
             <View style={styles.emptyState}>
               <Text style={styles.mealName} accessibilityLiveRegion="polite">
                 {meals ? "아직 기록한 식사가 없어요" : status === "loading" ? "식사 기록을 불러오고 있어요" : "식사 기록을 확인할 수 없어요"}
               </Text>
-              {meals ? <Text style={styles.mutedText}>첫 사진을 남기면 분석 결과와 섭취량이 여기에 쌓여요.</Text> : null}
+              {meals ? <Text style={styles.mutedText}>사진을 찍거나 글로 써서 기록하면 섭취량이 여기에 쌓여요.</Text> : null}
             </View>
           ) : null}
           <View style={styles.homeNote}>
             <Info color={homeColors.muted} size={14} />
-            <Text style={styles.mutedText}>사진으로 기록한 영양값은 추정치예요.</Text>
+            <Text style={styles.mutedText}>사진과 글로 계산한 영양값은 추정치예요.</Text>
           </View>
         </View>
 
-        {nextActionTitle ? (
+        {diary && coachDashboard?.water ? <WaterCard key={`water-${diary.date}`} api={diary.api} profileId={diary.profileId} date={diary.date} water={coachDashboard.water} onChange={diary.onWater} /> : null}
+        {diary && isToday && coachDashboard ? <FastingCard api={diary.api} profileId={diary.profileId} current={coachDashboard.fasting} onChange={diary.onFasting} /> : null}
+
+        {isToday && nextActionTitle ? (
           <View style={styles.guidance}>
             <TrustBuddy size={54} pose="coach" />
             <View style={styles.guidanceCopy}>
@@ -146,6 +200,7 @@ export function TodayDashboardScreen({
         ) : null}
 
         <View style={styles.settings}>
+          {diary ? <HomeLink icon={<Target color={homeColors.brand} size={18} />} title="목표와 내 정보" hint="칼로리·영양소·물 목표 바꾸기" onPress={diary.onOpenGoals} /> : null}
           <HomeLink icon={<ShieldCheck color={homeColors.brand} size={18} />} title="개인정보·안전" hint="저장과 분석 원칙 확인" onPress={onOpenSafety} />
           {onOpenPlan ? (
             <HomeLink icon={<CreditCard color={homeColors.brand} size={18} />} title="플랜·결제" hint="무료 베타와 Pro 준비 상태 확인" onPress={onOpenPlan} />
@@ -156,15 +211,19 @@ export function TodayDashboardScreen({
   );
 }
 
-function MealRow({ meal, disabled, onRepeat, onDelete }: {
+function MealRow({ meal, disabled, onRepeat, onDelete, onEdit, onFavorite }: {
   meal: DashboardMeal;
   disabled: boolean;
   onRepeat: (id: string) => void;
   onDelete: (id: string, name: string) => void;
+  onEdit?: (meal: DashboardMeal) => void;
+  onFavorite?: (meal: DashboardMeal) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const nutrition = meal.nutrition;
-  const meta = [mealTypeLabels[meal.mealType], nutrition ? `단백질 ${formatNumber(nutrition.proteinG)}g` : undefined, confidenceLabelText(meal.confidenceLabel)].filter(Boolean).join(" · ");
+  // The user already confirmed a saved meal, so a low-confidence one is a rough estimate rather than something left to check.
+  const savedLabel = meal.confidenceLabel === "low" ? "대략적인 추정" : confidenceLabelText(meal.confidenceLabel);
+  const meta = [meal.eatenAt, nutrition ? `단백질 ${formatNumber(nutrition.proteinG)}g` : undefined, savedLabel].filter(Boolean).join(" · ");
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
@@ -190,14 +249,10 @@ function MealRow({ meal, disabled, onRepeat, onDelete }: {
             </View>
           ) : null}
           <View style={styles.mealActions}>
-            <TouchableOpacity style={[styles.mealAction, disabled && styles.disabled]} disabled={disabled} activeOpacity={0.75} onPress={() => onRepeat(meal.id)} accessibilityRole="button" accessibilityLabel={`${meal.name} 다시 기록`} accessibilityState={{ disabled }}>
-              <RotateCcw color={homeColors.brand} size={16} />
-              <Text style={styles.mealActionText}>다시 기록</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.mealAction, disabled && styles.disabled]} disabled={disabled} activeOpacity={0.75} onPress={() => onDelete(meal.id, meal.name)} accessibilityRole="button" accessibilityLabel={`${meal.name} 기록 삭제`} accessibilityState={{ disabled }}>
-              <Trash2 color={homeColors.muted} size={16} />
-              <Text style={[styles.mealActionText, styles.deleteText]}>삭제</Text>
-            </TouchableOpacity>
+            {onEdit ? <OutlineButton icon={Pencil} label="수정" accessibilityLabel={`${meal.name} 수정`} disabled={disabled} onPress={() => onEdit(meal)} /> : null}
+            <OutlineButton icon={RotateCcw} label="오늘 또 먹었어요" accessibilityLabel={`${meal.name} 오늘 다시 기록`} disabled={disabled} onPress={() => onRepeat(meal.id)} />
+            {onFavorite && nutrition ? <OutlineButton icon={Star} label="내 음식에 저장" accessibilityLabel={`${meal.name} 내 음식에 저장`} disabled={disabled} onPress={() => onFavorite(meal)} /> : null}
+            <OutlineButton muted icon={Trash2} label="삭제" accessibilityLabel={`${meal.name} 기록 삭제`} disabled={disabled} onPress={() => onDelete(meal.id, meal.name)} />
           </View>
         </View>
       ) : null}

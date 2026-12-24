@@ -18,12 +18,13 @@ const Y_BOTTOM = 169;
 export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightInputFocus }: {
   readonly progress?: ProgressSummary;
   readonly loading: boolean;
-  readonly onLogWeight: (weightKg: number) => void;
+  readonly onLogWeight: (weightKg: number) => Promise<boolean>;
   readonly onWeightInputFocus: (section: View | null) => void;
 }) {
   const [range, setRange] = useState<WeightRange>("twoWeeks");
   const [panel, setPanel] = useState<"record" | "history">();
   const [weight, setWeight] = useState("");
+  const [savedWeight, setSavedWeight] = useState<number>();
   const weightRow = useRef<View>(null);
   const { records, points, latest, change, startDay, endDay } = getWeightTrend(progress?.weightHistory, range, new Date());
   const historyAvailable = progress?.weightHistory !== undefined;
@@ -31,13 +32,17 @@ export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightIn
   const parsedWeight = parseWeightInput(weight);
   const saveDisabled = loading || parsedWeight === undefined;
 
-  function saveWeight() {
+  async function saveWeight() {
     if (loading || parsedWeight === undefined) return;
     Keyboard.dismiss();
-    onLogWeight(parsedWeight);
+    if (!await onLogWeight(parsedWeight)) return;
+    setSavedWeight(parsedWeight);
+    setWeight("");
+    setPanel(undefined);
   }
 
   function togglePanel(next: "record" | "history") {
+    setSavedWeight(undefined);
     if (next === "record" && panel !== next && !weight && latestWeight !== undefined) setWeight(String(latestWeight));
     setPanel(panel === next ? undefined : next);
   }
@@ -104,6 +109,8 @@ export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightIn
         </TouchableOpacity>
       </View>
 
+      {savedWeight !== undefined && !panel ? <Text style={[styles.caption, styles.savedNote]} accessibilityLiveRegion="polite">오늘 체중 {savedWeight.toFixed(1)}kg을 저장했어요.</Text> : null}
+
       {panel === "record" ? (
         <View style={styles.panel}>
           <View ref={weightRow} collapsable={false} style={styles.inputRow}>
@@ -112,7 +119,7 @@ export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightIn
               onChangeText={setWeight}
               onFocus={() => onWeightInputFocus(weightRow.current)}
               onBlur={() => onWeightInputFocus(null)}
-              onSubmitEditing={saveWeight}
+              onSubmitEditing={() => void saveWeight()}
               keyboardType="decimal-pad"
               placeholder="예: 72.0"
               placeholderTextColor={progressColors.weak}
@@ -121,7 +128,7 @@ export function ProgressWeightTrend({ progress, loading, onLogWeight, onWeightIn
               accessibilityLabel="현재 체중"
             />
             <Text style={styles.caption}>kg</Text>
-            <TouchableOpacity style={[styles.saveButton, saveDisabled && styles.disabled]} disabled={saveDisabled} onPress={saveWeight} accessibilityRole="button" accessibilityState={{ disabled: saveDisabled }}>
+            <TouchableOpacity style={[styles.saveButton, saveDisabled && styles.disabled]} disabled={saveDisabled} onPress={() => void saveWeight()} accessibilityRole="button" accessibilityState={{ disabled: saveDisabled }}>
               <Text style={styles.saveText}>{loading ? "저장 중" : "저장"}</Text>
             </TouchableOpacity>
           </View>
@@ -240,6 +247,7 @@ const styles = StyleSheet.create({
   action: { flex: 1, minHeight: 46, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8, padding: 8, borderWidth: 1, borderColor: progressColors.line, borderRadius: 6 },
   recordAction: { borderColor: progressColors.border },
   actionText: { flexShrink: 1, color: progressColors.muted, fontSize: 14, fontWeight: "800", textAlign: "center" },
+  savedNote: { paddingTop: 12 },
   panel: { gap: 8, paddingVertical: 12 },
   inputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   input: { flex: 1, minWidth: 0, minHeight: 46, borderColor: progressColors.border, borderWidth: 1, borderRadius: 6, color: progressColors.ink, paddingHorizontal: 12, fontSize: 17, fontWeight: "700" },

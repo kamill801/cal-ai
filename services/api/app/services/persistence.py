@@ -223,7 +223,11 @@ class PersistenceRepository(Protocol):
 
     def list_meal_logs(self, analysis_job_id: str | None = None) -> list[MealLogRecord]: ...
 
+    def list_profile_meal_logs(self, profile_id: str) -> list[MealLogRecord]: ...
+
     def get_meal_log(self, meal_log_id: str) -> MealLogRecord | None: ...
+
+    def update_meal_log(self, meal_log_id: str, *, payload: MealLogRequest, response: SavedImpactResponse) -> bool: ...
 
     def delete_meal_log(self, meal_log_id: str) -> bool: ...
 
@@ -1505,6 +1509,22 @@ class SQLitePersistenceRepository(AccountDeletionPersistence):
                 ).fetchall()
         return [self._meal_log_from_row(row) for row in rows]
 
+    def list_profile_meal_logs(self, profile_id: str) -> list[MealLogRecord]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "select * from meal_logs where json_extract(request_json, '$.profile_id') = ? order by created_at, meal_log_id",
+                (profile_id,),
+            ).fetchall()
+        return [SQLitePersistenceRepository._meal_log_from_row(row) for row in rows]
+
+    def update_meal_log(self, meal_log_id: str, *, payload: MealLogRequest, response: SavedImpactResponse) -> bool:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "update meal_logs set request_json = ?, response_json = ? where meal_log_id = ?",
+                (_dump_model(payload), _dump_model(response), meal_log_id),
+            )
+        return cursor.rowcount > 0
+
     def get_meal_log(self, meal_log_id: str) -> MealLogRecord | None:
         with self._connection() as conn:
             row = conn.execute("select * from meal_logs where meal_log_id = ?", (meal_log_id,)).fetchone()
@@ -2083,6 +2103,22 @@ class PostgresPersistenceRepository(AccountDeletionPersistence):
                     (analysis_job_id,),
                 ).fetchall()
         return [SQLitePersistenceRepository._meal_log_from_row(row) for row in rows]
+
+    def list_profile_meal_logs(self, profile_id: str) -> list[MealLogRecord]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "select * from meal_logs where (request_json::jsonb ->> 'profile_id') = %s order by created_at, meal_log_id",
+                (profile_id,),
+            ).fetchall()
+        return [SQLitePersistenceRepository._meal_log_from_row(row) for row in rows]
+
+    def update_meal_log(self, meal_log_id: str, *, payload: MealLogRequest, response: SavedImpactResponse) -> bool:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "update meal_logs set request_json = %s, response_json = %s where meal_log_id = %s",
+                (_dump_model(payload), _dump_model(response), meal_log_id),
+            )
+        return cursor.rowcount > 0
 
     def get_meal_log(self, meal_log_id: str) -> MealLogRecord | None:
         with self._connection() as conn:

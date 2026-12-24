@@ -132,8 +132,8 @@ def test_get_pages_never_authenticate_or_operate_on_accounts(path, _title, monke
 def test_policy_effective_date_and_version_are_public_and_configurable(path, _title, monkeypatch):
     client = TestClient(app)
     default = client.get(path).text
-    assert '<time datetime="2026-12-19">2026-12-19</time>' in default
-    assert "정책 문서 버전: 2026-12-19.1" in default
+    assert '<time datetime="2026-12-24">2026-12-24</time>' in default
+    assert "정책 문서 버전: 2026-12-24.1" in default
     monkeypatch.setenv("PUBLIC_POLICY_EFFECTIVE_DATE", "2026-12-01")
     monkeypatch.setenv("PUBLIC_POLICY_VERSION", "2026-12-01.2")
     configured = client.get(path).text
@@ -157,8 +157,8 @@ def test_policy_effective_date_and_version_are_public_and_configurable(path, _ti
 def test_invalid_public_metadata_falls_back_without_leaking_values(setting, value, monkeypatch):
     monkeypatch.setenv(setting, value)
     html = TestClient(app).get("/privacy").text
-    assert '<time datetime="2026-12-19">2026-12-19</time>' in html
-    assert "정책 문서 버전: 2026-12-19.1" in html
+    assert '<time datetime="2026-12-24">2026-12-24</time>' in html
+    assert "정책 문서 버전: 2026-12-24.1" in html
     if value:
         assert value not in html
 
@@ -383,3 +383,10 @@ def test_legal_pages_describe_apple_sign_in_and_revocation():
     assert "카카오·Apple 계정 자체" in deletion
     assert "Apple 로그인 연결 해지를 Apple에 요청" in deletion
     assert "Trust%20First" not in deletion
+
+
+def test_privacy_policy_names_the_new_records_and_what_ai_text_sends():
+    html = TestClient(app).get("/privacy").text
+    for text in ("물 섭취량과 목표", "공복 시간의 시작·종료 시각", "내 운동 루틴", "AI 대화와 글로 쓴 식사", "기기에만 임시로 보관",
+                 "최근 대화, 나이·성별·키·체중·목표·활동량", "이름·이메일·사진은 이 요청에 넣지 않으며", "언제든 동의를 취소하거나 대화를 모두 지울 수 있습니다"):
+        assert text in html, text

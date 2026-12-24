@@ -40,7 +40,7 @@ function Preview() {
       {scene === "보정" ? <ClarificationScreen analysis={initialAnalysis} status="idle" onSelect={noop} onSkip={noop} onRetry={noop} /> : null}
       {scene === "결과" ? <ReviewResultScreen analysis={clarifiedAnalysis} narrowing={rangeNarrowing} status="idle" onSave={noop} onEdit={noop} onApplyManualAdjustment={noop} onRetry={noop} /> : null}
       {scene === "운동" ? <TrainingScreen status="idle" onGenerate={noop} onStart={noop} onComplete={noop} /> : null}
-      {scene === "변화" ? <ProgressScreen status="idle" bodyPhotoEnabled={false} onOpenSafety={noop} onLogWeight={noop} onLogWellness={noop} onCaptureBody={noop} onPickBody={noop} /> : null}
+      {scene === "변화" ? <ProgressScreen status="idle" bodyPhotoEnabled={false} onOpenSafety={noop} onLogWeight={async () => true} onLogWellness={async () => true} onCaptureBody={noop} onPickBody={noop} /> : null}
       {scene === "코치" ? <WeeklyCoachScreen status="idle" /> : null}
       {scene === "이용권" ? <PlanScreen onBack={noop} onCheckout={noop} configured={false} loading={false} /> : null}
       {scene === "동의" ? <PrivacyConsentScreen policyVersion="visual-fixture" status="idle" onSubmit={noop} onRetry={noop} onManage={noop} /> : null}

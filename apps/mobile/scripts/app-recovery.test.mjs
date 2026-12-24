@@ -9,7 +9,7 @@ const ts = require("typescript");
 const source = ts.createSourceFile("App.tsx", readFileSync(new URL("../App.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const owner = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "OwnerApp");
 const functions = [];
-const names = ["restoreSession", "refreshCoachData", "completeWorkout", "refreshSavedWorkout", "submitOnboarding", "continueFromOnboarding", "retrySessionRestore", "leavePrivacy"];
+const names = ["restoreSession", "refreshCoachData", "readCoachData", "changedHere", "saveFailed", "completeWorkout", "refreshSavedWorkout", "submitOnboarding", "continueFromOnboarding", "retrySessionRestore", "leavePrivacy"];
 const collect = (node) => {
   if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) functions.push(node.getText(source));
   ts.forEachChild(node, collect);
@@ -34,7 +34,7 @@ function harness() {
     auth: { ready: true, enabled: true, session: { user: { id: "owner" } } },
     sessionReady: true, bodyPhotoEnabled: false, appScreen: "today", coachStatus: "idle", deletionStatus: "idle",
     profileId: undefined, deletedProfileId: { current: undefined }, coachDashboard: undefined, sessionRestoreError: undefined, deletionError: undefined,
-    ageRestricted: false, workoutRefreshPending: false, workoutSaveInFlight: { current: false },
+    ageRestricted: false, latestRead: { current: undefined }, loadedDay: { current: "2026-11-11" }, setToday() {}, workoutRefreshPending: false, workoutSaveInFlight: { current: false },
     accountDeletionPending: false, accountDeleted: false, accountDeletionIntent: false,
     healthConsentAccepted: true, analyticsAllowed: false, privacyAccess: { current: { health: true } },
     privacyStatus: "success", privacyConsent: { policyVersion: "fixture", healthDataConsent: true }, privacyError: undefined,
@@ -50,11 +50,11 @@ function harness() {
     loadProfileId: async () => undefined,
     clearProfileId: async () => { calls.clears += 1; },
     trackEvent() {}, todayIso: () => "2026-11-11", dispatch() {}, dismissWebAccountDeletionIntent() {},
-    onboardingFlowErrorFromUnknown: (error) => ({ code: error.code, title: "save failed", message: error.message, retryable: error.retryable ?? true }),
+    flowErrorFromUnknown: (error, title) => ({ code: error.code, title, message: error.message, retryable: error.retryable ?? true }),
     signOut: () => { calls.signOut += 1; }, deleteAccount: () => { calls.deleteAccount += 1; }, deleteAppData() {},
     savePrivacyConsent() {}, retryPrivacyConsent() {}
   };
-  for (const name of ["ProfileId", "SessionReady", "SessionRestoreError", "SessionRestoreAttempt", "AgeRestricted", "AppScreen", "CoachStatus", "CoachError", "CoachDashboard", "WorkoutPlan", "WorkoutHistory", "Progress", "WeeklyCoach", "LatestBodyCheckIn", "OnboardingResult", "OnboardingStatus", "OnboardingError", "AccountDeletionPending", "SavedWorkoutSessionId", "WorkoutRefreshPending"]) {
+  for (const name of ["ProfileId", "SessionReady", "SessionRestoreError", "SessionRestoreAttempt", "AgeRestricted", "AppScreen", "CoachStatus", "CoachError", "CoachDashboard", "WorkoutPlan", "WorkoutHistory", "Progress", "WeeklyCoach", "LatestBodyCheckIn", "OnboardingResult", "OnboardingStatus", "OnboardingError", "AccountDeletionPending", "SavedWorkout", "WorkoutRefreshPending"]) {
     const key = name[0].toLowerCase() + name.slice(1);
     context[`set${name}`] = (value) => { context[key] = typeof value === "function" ? value(context[key]) : value; };
   }
@@ -123,7 +123,7 @@ test("confirmed workout save survives refresh failure and retries only reads", a
   context.apiClient.getProgress = () => new Promise((_resolve, reject) => { rejectRefresh = reject; startRefresh(); });
   const saving = context.completeWorkout(workout);
   await refreshing;
-  assert.equal(context.savedWorkoutSessionId, "saved-session", "acknowledge the POST before waiting for refresh");
+  assert.equal(context.savedWorkout?.id, "saved-session", "acknowledge the POST before waiting for refresh");
   assert.equal(context.workoutRefreshPending, true);
   rejectRefresh(new Error("offline refresh"));
   assert.equal(await saving, true, "a confirmed POST is successful even if its refresh failed");
@@ -136,7 +136,7 @@ test("confirmed workout save survives refresh failure and retries only reads", a
   context.apiClient.getProgress = async () => ({ bodyCheckIns: [] });
   await context.refreshSavedWorkout();
   assert.equal(context.workoutRefreshPending, false);
-  assert.equal(context.savedWorkoutSessionId, "saved-session");
+  assert.equal(context.savedWorkout?.id, "saved-session");
   assert.equal(calls.posts, 1);
 });
 
@@ -145,9 +145,60 @@ test("a failed workout POST has no confirmation and remains retryable", async ()
   context.profileId = "owned-profile";
   context.apiClient.logWorkoutSession = async () => { calls.posts += 1; throw new Error("offline POST"); };
   await context.completeWorkout(workout);
-  assert.equal(context.savedWorkoutSessionId, undefined);
+  assert.equal(context.savedWorkout, undefined);
   assert.equal(context.workoutRefreshPending, false);
   assert.equal(context.coachStatus, "error");
+  assert.equal(context.coachError.title, "운동 기록을 저장하지 못했어요");
   await context.completeWorkout(workout);
   assert.equal(calls.posts, 2);
+});
+
+test("a workout can be saved while the records are still loading", async () => {
+  const { context, calls } = harness();
+  context.profileId = "owned-profile";
+  context.coachStatus = "loading";
+  assert.equal(await context.completeWorkout(workout), true);
+  assert.equal(calls.posts, 1);
+});
+
+test("an older read never replaces a newer one, whichever answers last", async () => {
+  const { context } = harness();
+  const answers = [];
+  context.apiClient.getCoachDashboard = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+  const first = context.refreshCoachData("owned-profile");
+  const second = context.refreshCoachData("owned-profile");
+  answers[1].resolve({ water: 700 });
+  assert.equal(await second, "ok");
+  answers[0].resolve({ water: 200 });
+  assert.equal(await first, "ok");
+  assert.equal(context.coachDashboard.water, 700);
+  const failing = context.refreshCoachData("owned-profile");
+  const newest = context.refreshCoachData("owned-profile");
+  answers[2].reject(new Error("offline"));
+  answers[3].resolve({ water: 900 });
+  assert.equal(await failing, "ok", "the newer read decides");
+  assert.equal(await newest, "ok");
+  assert.equal(context.coachStatus, "success");
+});
+
+test("a read that began before the user's own change is repeated", async () => {
+  const { context } = harness();
+  const answers = [];
+  context.apiClient.getCoachDashboard = () => new Promise((resolve) => { answers.push(resolve); });
+  const reading = context.refreshCoachData("owned-profile");
+  context.changedHere();
+  answers[0]({ water: 200 });
+  while (answers.length < 2) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.coachDashboard, undefined, "the older amount is never shown");
+  answers[1]({ water: 700 });
+  assert.equal(await reading, "ok");
+  assert.equal(context.coachDashboard.water, 700);
+});
+
+test("a failed read says so and can be tried again", async () => {
+  const { context } = harness();
+  context.apiClient.getProgress = async () => { throw new Error("offline"); };
+  assert.equal(await context.refreshCoachData("owned-profile"), "failed");
+  assert.equal(context.coachError.title, "기록을 불러오지 못했어요");
+  assert.equal(context.coachError.retryable, true);
 });

@@ -25,6 +25,7 @@ import type {
   ApiWorkoutHistory,
   ApiWorkoutSession,
   ImageContentType,
+  ChatStreamEvent,
   MealType
 } from "@cal-ai/shared";
 import {
@@ -49,6 +50,7 @@ import {
   mapApiWorkoutPlan,
   mapApiWorkoutHistory,
   mapApiWorkoutSession,
+  toApi,
   type AnalysisJobViewModel,
   type DashboardTodayResponse,
   type ImageUploadPresignViewModel,
@@ -69,11 +71,21 @@ import {
   type WeeklyCoachReport,
   type WellnessCheckIn,
   type WorkoutPlan,
+  type WorkoutPlanOptions,
   type WorkoutSessionInput,
   type WorkoutHistory,
   type WorkoutSession
 } from "@cal-ai/shared";
+import { readChatStream, type ChatStreamResult, type StreamFetch, type StreamResponse } from "./chatStream";
 import { getApiBaseUrl } from "./config";
+import { createFeatureApi, type ApiMethod, type FeatureApi } from "./features";
+
+/** Asked for on every request, because a sign-in token is replaced about once an hour. */
+export type AccessToken = string | (() => Promise<string | undefined>);
+
+export async function readAccessToken(source?: AccessToken): Promise<string | undefined> {
+  return typeof source === "function" ? source() : source;
+}
 
 const API_ERROR_KINDS: ApiErrorDetail["kind"][] = ["provider", "validation", "not_found", "server", "unknown"];
 
@@ -120,7 +132,7 @@ export interface BillingStatus {
   dailyAnalysesUsed: number;
 }
 
-export interface CalAiApiClient {
+export interface CalAiApiClient extends FeatureApi {
   getPrivacyConsent(): Promise<PrivacyConsentStatus>;
   updatePrivacyConsent(input: { policyVersion: string; healthDataConsent: boolean; analyticsConsent: boolean }): Promise<PrivacyConsentStatus>;
   clearPrivacyConsent(): void;
@@ -144,25 +156,28 @@ export interface CalAiApiClient {
   submitClarification(input: { jobId: string; questionKey: string; value: string }): Promise<{ result: AnalysisResult; rangeNarrowing?: RangeNarrowingResult }>;
   saveMealLog(input: { analysisJobId: string; resultId: string; clarificationValue: string; profileId?: string; loggedOn?: string; nutritionOverride?: MealNutritionOverride }): Promise<SavedImpactViewModel>;
   getMealLogs(profileId: string, limit?: number): Promise<MealLogHistory>;
-  repeatMealLog(profileId: string, mealLogId: string, loggedOn: string): Promise<SavedImpactViewModel>;
+  repeatMealLog(profileId: string, mealLogId: string, loggedOn: string, idempotencyKey: string): Promise<SavedImpactViewModel>;
   deleteMealLog(profileId: string, mealLogId: string): Promise<MealLogDeleteResult>;
   getCoachDashboard(profileId: string, loggedOn?: string): Promise<CoachDashboard>;
   logWeight(profileId: string, input: { loggedOn: string; weightKg: number }): Promise<WeightLog>;
   logWellness(profileId: string, input: { loggedOn: string; energy: number; sleepQuality: number; soreness: number; note?: string }): Promise<WellnessCheckIn>;
   createBodyCheckIn(profileId: string, input: { capturedOn: string; imageUploadId: string; view: "front" | "side" | "back"; consentToAiAnalysis: true }): Promise<BodyCheckIn>;
-  generateWorkoutPlan(profileId: string): Promise<WorkoutPlan>;
+  /** Omitted options fall back to the onboarding answers. */
+  generateWorkoutPlan(profileId: string, options?: WorkoutPlanOptions): Promise<WorkoutPlan>;
   getWorkoutPlan(profileId: string): Promise<WorkoutPlan>;
   logWorkoutSession(profileId: string, input: WorkoutSessionInput): Promise<WorkoutSession>;
   getWorkoutHistory(profileId: string, limit?: number): Promise<WorkoutHistory>;
   getProgress(profileId: string): Promise<ProgressSummary>;
-  getWeeklyCoach(profileId: string): Promise<WeeklyCoachReport>;
+  getWeeklyCoach(profileId: string, loggedOn?: string): Promise<WeeklyCoachReport>;
   getBillingStatus(): Promise<BillingStatus>;
+  /** Sends one chat message and reports the reply as it is written. Resolves when the reply ends. */
+  streamChat(profileId: string, input: { message: string; clientMessageId: string; loggedOn: string }, options: { onEvent: (event: ChatStreamEvent) => void; signal?: AbortSignal }): Promise<ChatStreamResult>;
   deleteProfile(profileId: string): Promise<ProfileDeletionResult>;
   /** appleAuthorizationCode: fresh Sign in with Apple code so the server can revoke the Apple grant. */
   deleteAccount(options?: { appleAuthorizationCode?: string }): Promise<{ status: "deleted" | "pending" }>;
 }
 
-export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: string, onConsentRequired?: () => void): CalAiApiClient {
+export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: AccessToken, onConsentRequired?: () => void, streamFetch: StreamFetch = fetch as unknown as StreamFetch): CalAiApiClient {
   const root = baseUrl.replace(/\/+$/, "");
   let consent: PrivacyConsentStatus | undefined;
   let consentGeneration = 0;
@@ -170,18 +185,22 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
   const assertHealthConsent = () => {
     if (!consent?.healthDataConsent) throw new ApiClientError({ code: "health_data_consent_required", status: 403, kind: "validation", message: "건강 기록 사용 안내를 확인하고 동의해 주세요." });
   };
-  const call = async <T>(path: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {}): Promise<T> => {
+  const noteConsentError = (error: unknown): unknown => {
+    if (error instanceof ApiClientError && ["health_data_consent_required", "analytics_consent_required"].includes(error.code)) {
+      clearPrivacyConsent();
+      onConsentRequired?.();
+    }
+    return error;
+  };
+  const call = async <T>(path: string, options: { method?: ApiMethod; body?: unknown } = {}): Promise<T> => {
     const send = async (): Promise<T> => {
+      const token = await readAccessToken(accessToken);
       // Checked per attempt: consent can be withdrawn while a retry is waiting.
       if (path !== "/v1/privacy-consent" && options.method !== "DELETE") assertHealthConsent();
       try {
-        return await request<T>(root, path, options, accessToken);
+        return await request<T>(root, path, options, token);
       } catch (error) {
-        if (error instanceof ApiClientError && ["health_data_consent_required", "analytics_consent_required"].includes(error.code)) {
-          clearPrivacyConsent();
-          onConsentRequired?.();
-        }
-        throw error;
+        throw noteConsentError(error);
       }
     };
     return (options.method ?? "GET") === "GET" ? retryReadOnce(send) : send();
@@ -202,6 +221,25 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
   };
 
   return {
+    ...createFeatureApi(call),
+    async streamChat(profileId, input, { onEvent, signal }) {
+      const token = await readAccessToken(accessToken);
+      assertHealthConsent();
+      let response: StreamResponse;
+      try {
+        response = await streamFetch(`${root}/v1/profiles/${encodeURIComponent(profileId)}/chat/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify(toApi(input)),
+          signal
+        });
+      } catch {
+        if (signal?.aborted) return "stopped";
+        throw networkError();
+      }
+      if (!response.ok) throw noteConsentError(await createApiClientError(response));
+      return readChatStream(response, onEvent, signal);
+    },
     clearPrivacyConsent,
     assertHealthConsent,
     getPrivacyConsent: () => readConsent(),
@@ -330,11 +368,11 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         await call<ApiMealLogHistory>(`/v1/profiles/${encodeURIComponent(profileId)}/meal-logs?limit=${limit}`)
       );
     },
-    async repeatMealLog(profileId, mealLogId, loggedOn) {
+    async repeatMealLog(profileId, mealLogId, loggedOn, idempotencyKey) {
       return mapApiSavedImpactResponse(
         await call<ApiSavedImpactResponse>(`/v1/profiles/${encodeURIComponent(profileId)}/meal-logs/${encodeURIComponent(mealLogId)}/repeat`, {
           method: "POST",
-          body: { logged_on: loggedOn }
+          body: { logged_on: loggedOn, idempotency_key: idempotencyKey }
         })
       );
     },
@@ -373,9 +411,9 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
         })
       );
     },
-    async generateWorkoutPlan(profileId) {
+    async generateWorkoutPlan(profileId, options) {
       return mapApiWorkoutPlan(
-        await call<ApiWorkoutPlan>(`/v1/profiles/${encodeURIComponent(profileId)}/workout-plans/generate`, { method: "POST" })
+        await call<ApiWorkoutPlan>(`/v1/profiles/${encodeURIComponent(profileId)}/workout-plans/generate`, { method: "POST", body: options ? toApi(options) : undefined })
       );
     },
     async getWorkoutPlan(profileId) {
@@ -397,14 +435,20 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
               reps_completed: item.repsCompleted ?? null,
               load_kg: item.loadKg ?? null,
               effort: item.effort ?? null,
+              note: item.note,
               completed_sets: item.completedSets?.map((set) => ({
                 set_number: set.setNumber,
                 reps_completed: set.repsCompleted,
                 duration_seconds: set.durationSeconds,
-                load_kg: set.loadKg
+                load_kg: set.loadKg,
+                distance_km: set.distanceKm,
+                set_type: set.setType
               }))
             })),
-            session_rpe: input.sessionRpe ?? null
+            session_rpe: input.sessionRpe ?? null,
+            note: input.note,
+            session_exercises: input.sessionExercises ? toApi(input.sessionExercises) : undefined,
+            idempotency_key: input.idempotencyKey
           }
         })
       );
@@ -417,8 +461,9 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: st
     async getProgress(profileId) {
       return mapApiProgress(await call<ApiProgressSummary>(`/v1/profiles/${encodeURIComponent(profileId)}/progress`));
     },
-    async getWeeklyCoach(profileId) {
-      return mapApiWeeklyCoach(await call<ApiWeeklyCoachReport>(`/v1/profiles/${encodeURIComponent(profileId)}/weekly-coach`));
+    async getWeeklyCoach(profileId, loggedOn) {
+      const query = loggedOn ? `?logged_on=${encodeURIComponent(loggedOn)}` : "";
+      return mapApiWeeklyCoach(await call<ApiWeeklyCoachReport>(`/v1/profiles/${encodeURIComponent(profileId)}/weekly-coach${query}`));
     },
     async getBillingStatus() {
       const response = await call<{
@@ -477,7 +522,7 @@ async function retryReadOnce<T>(send: () => Promise<T>): Promise<T> {
   }
 }
 
-async function request<T>(root: string, path: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {}, accessToken?: string): Promise<T> {
+async function request<T>(root: string, path: string, options: { method?: ApiMethod; body?: unknown } = {}, accessToken?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${root}${path}`, {
@@ -489,12 +534,7 @@ async function request<T>(root: string, path: string, options: { method?: "GET" 
       body: options.body ? JSON.stringify(options.body) : undefined
     });
   } catch {
-    throw new ApiClientError({
-      message: "서버에 연결할 수 없어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
-      code: "network_error",
-      kind: "network",
-      retryable: true
-    });
+    throw networkError();
   }
 
   if (!response.ok) {
@@ -504,7 +544,18 @@ async function request<T>(root: string, path: string, options: { method?: "GET" 
   return (await response.json()) as T;
 }
 
-async function createApiClientError(response: Response): Promise<ApiClientError> {
+function networkError(): ApiClientError {
+  return new ApiClientError({
+    message: "서버에 연결할 수 없어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+    code: "network_error",
+    kind: "network",
+    retryable: true
+  });
+}
+
+type ErrorResponse = Pick<Response, "status" | "json">;
+
+async function createApiClientError(response: ErrorResponse): Promise<ApiClientError> {
   const detail = await readApiErrorDetail(response);
   if (detail) {
     return new ApiClientError({
@@ -525,7 +576,7 @@ async function createApiClientError(response: Response): Promise<ApiClientError>
   });
 }
 
-async function readApiErrorDetail(response: Response): Promise<ApiErrorDetail | undefined> {
+async function readApiErrorDetail(response: ErrorResponse): Promise<ApiErrorDetail | undefined> {
   try {
     const body = (await response.json()) as { detail?: Partial<ApiErrorDetail> | string };
     if (!body.detail || typeof body.detail === "string") {

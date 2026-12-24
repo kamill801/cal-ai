@@ -19,10 +19,10 @@ export function runWorkoutLogSmoke() {
   ]);
   assert(record?.setsCompleted === 2 && record?.completedSets?.[1]?.loadKg === 22.5 && record?.completedSets?.[1]?.repsCompleted === 8, "variable set values are preserved");
   assert(record?.effort === undefined, "missing exercise effort stays absent");
-  const timed = parseSetDraft({ amount: "35", load: "", completed: true }, 1, true);
+  const timed = parseSetDraft({ amount: "35", load: "", completed: true }, 1, "seconds");
   assert(timed?.durationSeconds === 35 && timed?.repsCompleted === undefined && timed?.setNumber === 2, "timed exercises use seconds");
-  assert(parseSetDraft({ amount: "101", load: "", completed: false }, 0, false) === null, "out of range repetitions are invalid");
-  assert(parseSetDraft({ amount: "", load: "", completed: true }, 0, false)?.repsCompleted === undefined, "check-only sessions do not fabricate repetitions");
+  assert(parseSetDraft({ amount: "101", load: "", completed: false }, 0, "reps") === null, "out of range repetitions are invalid");
+  assert(parseSetDraft({ amount: "", load: "", completed: true }, 0, "reps")?.repsCompleted === undefined, "check-only sessions do not fabricate repetitions");
   assert(workoutIntensityLabel(undefined) === undefined && workoutIntensityLabel(9) === "힘들었어요", "history never invents intensity");
   assert(restSecondsRemaining(60_000, 540) === 60 && restSecondsRemaining(60_000, 61_000) === 0, "timer resumes from its deadline");
 }

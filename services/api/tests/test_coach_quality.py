@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.coach_schemas import CoachProfile, WeightLogResponse
+from app.schemas import NutritionTarget, OnboardingRequest
 from app.services.auth import AuthenticatedUser
+from app.services.coach import _target_adjustment
+from app.services.coach_common import korea_today
+from app.services.targets import calculate_initial_target, nutrition_guidance
 
 
 client = TestClient(main.app)
@@ -81,7 +88,11 @@ def test_weekly_coach_uses_neutral_baseline_language_for_sparse_evidence() -> No
     )
     assert response.status_code == 200
 
-    body = client.get(f"/v1/profiles/{profile_id}/weekly-coach").json()
+    # The same record eight days later no longer describes "this week".
+    later = client.get(f"/v1/profiles/{profile_id}/weekly-coach?logged_on=2026-08-26").json()
+    assert later["evidence"]["wellness_check_ins"] == 0
+
+    body = client.get(f"/v1/profiles/{profile_id}/weekly-coach?logged_on=2026-08-24").json()
 
     assert body["score"] == 5
     assert "기준선" in body["headline"]
@@ -150,7 +161,7 @@ def test_latest_recovery_and_body_focus_reduce_load_and_change_program_content(m
     wellness_response = client.post(
         f"/v1/profiles/{profile_id}/wellness-check-ins",
         json={
-            "logged_on": "2026-08-18",
+            "logged_on": korea_today().isoformat(),
             "energy": 2,
             "sleep_quality": 2,
             "soreness": 4,
@@ -177,3 +188,71 @@ def test_latest_recovery_and_body_focus_reduce_load_and_change_program_content(m
     assert any("최근 몸 체크인" in exercise["rationale"] for day in plan["days"] for exercise in day["exercises"])
     assert any("회복 조절" in basis for basis in plan["personalization_basis"])
     assert any("몸 체크인 초점" in basis for basis in plan["personalization_basis"])
+
+
+@pytest.mark.parametrize(("remaining", "expected", "unwanted"), [
+    ((0, 34, 0, 0), "칼로리 목표를 채웠어요", "탄수화물"),
+    ((900, 60, 90, 20), "60g 남았어요", "거의 채웠어요"),
+    ((500, 34, 60, 10), "34g 남았어요", "거의 채웠어요"),
+    ((400, 5, 60, 10), "단백질은 거의 채웠어요", "남았어요"),
+    ((120, 5, 5, 5), "목표를 거의 채웠어요", "밥"),
+])
+def test_guidance_follows_what_is_left_today(remaining: tuple[int, int, int, int], expected: str, unwanted: str) -> None:
+    text = nutrition_guidance(NutritionTarget(**dict(zip(("calories_kcal", "protein_g", "carbs_g", "fat_g"), remaining, strict=True))))
+    assert expected in text and unwanted not in text
+
+
+def _weights(*points: tuple[int, float]) -> list[WeightLogResponse]:
+    return [
+        WeightLogResponse(id=str(days), profile_id="p", weight_kg=weight, logged_on=(korea_today() - timedelta(days=days)).isoformat(), created_at="x")
+        for days, weight in points
+    ]
+
+
+@pytest.mark.parametrize(("goal", "calories", "height", "points", "status", "delta", "text"), [
+    ("lose", 2000, 165, ((14, 70.0), (0, 70.0)), "suggested", -100, "100kcal 낮추는"),
+    ("lose", 1450, 165, ((14, 70.0), (0, 70.0)), "suggested", -50, "50kcal 낮추는"),
+    ("lose", 1250, 165, ((14, 70.0), (0, 70.0)), "no_change", 0, "더 낮추지 않아요"),
+    ("lose", 2000, 170, ((14, 50.0), (0, 50.0)), "no_change", 0, "저체중"),
+    ("lose", 2000, 165, ((14, 70.0), (0, 67.0)), "suggested", 100, "100kcal 높이는"),
+    ("lose", 2000, 165, ((28, 70.0), (0, 68.5)), "no_change", 0, "유지해요"),
+    ("gain", 4450, 165, ((14, 70.0), (0, 70.0)), "suggested", 50, "50kcal 높이는"),
+    ("gain", 4800, 165, ((14, 70.0), (0, 70.0)), "no_change", 0, "그대로"),
+])
+def test_calorie_suggestion_never_contradicts_its_own_number(goal, calories, height, points, status, delta, text) -> None:
+    onboarding = OnboardingRequest(age=30, sex="female", height_cm=height, current_weight_kg=70, goal_type=goal, activity_level="light")
+    target = NutritionTarget(calories_kcal=calories, protein_g=100, carbs_g=150, fat_g=50)
+    profile = CoachProfile(profile_id="p", onboarding=onboarding, target=target, created_at="x")
+    result = _target_adjustment(profile, _weights(*points), 5, korea_today())
+    assert (result.status, result.calorie_delta) == (status, delta) and text in result.reason
+    assert result.proposed_calories_kcal == calories + delta
+
+
+def test_an_old_tired_day_stops_holding_back_the_user() -> None:
+    profile_id = _create_profile()
+    path = f"/v1/profiles/{profile_id}"
+    for days, expected in ((4, "log_meal"), (3, "recover")):
+        logged_on = (korea_today() - timedelta(days=days)).isoformat()
+        client.post(f"{path}/wellness-check-ins", json={"logged_on": logged_on, "energy": 2, "sleep_quality": 2, "soreness": 4})
+        assert client.get(f"{path}/dashboard/today").json()["next_action"]["type"] == expected
+
+
+@pytest.mark.parametrize(("weight", "target", "goal", "deficit", "word"), [
+    (45, 40, "lose", 0, "저체중 범위라"), (45, None, "recomp", 0, "저체중 범위라"),
+    (60, 50, "lose", 400, "목표 체중이 저체중"), (60, 56, "lose", 400, None), (45, 50, "gain", -250, None),
+])
+def test_underweight_users_never_get_a_deficit(weight, target, goal, deficit, word) -> None:
+    data = {"age": 20, "sex": "female", "height_cm": 170, "current_weight_kg": weight, "target_weight_kg": target, "activity_level": "moderate"}
+    keep, _ = calculate_initial_target(OnboardingRequest(goal_type="maintain", **data))
+    result, warnings = calculate_initial_target(OnboardingRequest(goal_type=goal, **data))
+    assert abs(keep.calories_kcal - result.calories_kcal - deficit) <= 10
+    assert any(word in item for item in warnings) if word else warnings == []
+
+
+def test_text_that_postgres_cannot_read_is_refused() -> None:
+    profile_id = _create_profile()
+    response = client.post(f"/v1/profiles/{profile_id}/direct-meals", json={
+        "name": "김밥\x00", "meal_type": "lunch", "logged_on": "2026-12-20", "idempotency_key": "nul",
+        "nutrition": {"calories_kcal": 1, "protein_g": 0, "carbs_g": 0, "fat_g": 0},
+    })
+    assert (response.status_code, response.json()["detail"]["code"]) == (422, "invalid_text")

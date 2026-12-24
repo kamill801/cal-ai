@@ -1,6 +1,7 @@
 import type { ActivityLevel, GoalType, NutritionTarget, OnboardingRequest } from "@cal-ai/shared";
 import { useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { CalculationSources } from "../components/CalculationSources";
 import { FlowStatusCard } from "../components/FlowStatusCard";
 import { MacroSummary } from "../components/MacroSummary";
 import { TrustBuddy } from "../components/TrustBuddy";
@@ -107,9 +108,11 @@ export function OnboardingScreen({ status, error, target, warnings, onSubmit, on
           {warnings.map((warning) => (
             <Text key={warning} style={styles.warningText}>{warning}</Text>
           ))}
+          <CalculationSources />
         </View>
       ) : null}
 
+      {!parsed ? <Text style={styles.validationText}>{rangeWarning ?? "빈 항목을 모두 채우면 목표를 계산할 수 있어요. 목표 체중은 비워 둬도 돼요."}</Text> : null}
       <TouchableOpacity
         activeOpacity={0.86}
         style={[styles.primaryButton, (isLoading || !parsed) && styles.buttonDisabled]}
@@ -238,20 +241,20 @@ function numericRangeWarning(input: { readonly age: string; readonly heightCm: s
   return checks.find(({ value, valid }) => value.trim() && (!Number.isFinite(Number(value)) || !valid(Number(value))))?.message;
 }
 
-const sexOptions = [
+export const sexOptions = [
   { label: "남성", value: "male" },
   { label: "여성", value: "female" },
   { label: "기타", value: "other" }
 ] as const;
 
-const goalOptions = [
+export const goalOptions = [
   { label: "감량", value: "lose" },
   { label: "유지", value: "maintain" },
   { label: "증량", value: "gain" },
-  { label: "리컴프", value: "recomp" }
+  { label: "체지방 줄이고 근육 늘리기", value: "recomp" }
 ] as const;
 
-const activityOptions = [
+export const activityOptions = [
   { label: "거의 없음", value: "sedentary" },
   { label: "낮음", value: "light" },
   { label: "보통", value: "moderate" },
@@ -259,19 +262,19 @@ const activityOptions = [
   { label: "선수급", value: "athlete" }
 ] as const;
 
-const experienceOptions = [
+export const experienceOptions = [
   { label: "입문", value: "beginner" },
   { label: "중급", value: "intermediate" },
   { label: "숙련", value: "advanced" }
 ] as const;
 
-const equipmentOptions = [
+export const equipmentOptions = [
   { label: "맨몸", value: "bodyweight" },
   { label: "덤벨", value: "dumbbells" },
   { label: "헬스장", value: "gym" }
 ] as const;
 
-const trainingOptions = [
+export const trainingOptions = [
   { label: "없음", value: "none" },
   { label: "주 1-2회", value: "1-2" },
   { label: "주 3-4회", value: "3-4" },

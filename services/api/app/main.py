@@ -38,7 +38,10 @@ from app.schemas import (
     RetentionCleanupResponse,
     SavedImpactResponse,
 )
+from app.chat_routes import router as chat_router
 from app.coach_routes import router as coach_router
+from app.diary_routes import router as diary_router
+from app.training_routes import router as training_router
 from app.admin_routes import router as admin_router
 from app.public_routes import router as public_router
 from app.landing_routes import WEB_DIRECTORY, router as landing_router
@@ -70,7 +73,8 @@ from app.services.mock_analysis import get_mock_dashboard_today
 from app.services.persistence import PersistenceError, PersistenceRepository, get_persistence_repository
 from app.services.storage import StorageConfigurationError, get_storage_adapter, get_storage_readiness
 from app.services.targets import calculate_initial_target
-from app.services.coach import CoachNotFoundError, create_profile, merge_profile_meal_impact
+from app.services.coach_common import CoachNotFoundError
+from app.services.coach import create_profile, merge_profile_meal_impact
 from app.services.coach_repository import get_coach_repository
 from app.services.auth import AuthConfigurationError, AuthenticationError, authenticate_bearer_token, authentication_required
 from app.services.recruitment import cleanup_expired_recruitment
@@ -105,6 +109,9 @@ app = FastAPI(
     version="0.1.0",
 )
 app.include_router(coach_router)
+app.include_router(diary_router)
+app.include_router(training_router)
+app.include_router(chat_router)
 app.include_router(analytics_router)
 app.include_router(billing_router)
 app.include_router(billing_webhook_router)
@@ -137,6 +144,10 @@ async def optional_authentication(request: Request, call_next):
     except AuthConfigurationError:
         detail = ApiErrorDetail(code="auth_unavailable", message="로그인 설정을 확인해 주세요.", retryable=False, kind="server")
         return JSONResponse(status_code=503, content={"detail": detail.model_dump()})
+    if request.method in {"POST", "PUT", "PATCH"} and "json" in request.headers.get("content-type", "") and b"\\u0000" in await request.body():
+        # PostgreSQL cannot read this character back as JSON, so one such row would break shared queries.
+        detail = ApiErrorDetail(code="invalid_text", message="쓸 수 없는 문자가 들어 있어요.", retryable=False, kind="validation")
+        return JSONResponse(status_code=422, content={"detail": detail.model_dump()})
     path = request.url.path.rstrip("/")
     feature_request = (
         request.method != "DELETE"

@@ -272,4 +272,7 @@ test("the real app config passes the iOS store checks", () => {
   assert.deepEqual(checkStoreBuild(input), []);
   assert.equal(app.expo.ios.bundleIdentifier, app.expo.android.package);
   assert.ok(app.expo.plugins.includes("./plugins/with-fmt-xcode26.cjs"), "Xcode 26.4+ fmt build fix is registered");
+  // "latest" moved to Xcode 27, which rejects this SDK's iOS libraries. Change the image together with the Expo SDK.
+  const expoMajor = readJson("../package.json").dependencies.expo.match(/\d+/)[0];
+  assert.equal(readJson("../eas.json").build.production.ios.image, `sdk-${expoMajor}`);
 });

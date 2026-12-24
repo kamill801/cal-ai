@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { colors, radii, shadows, spacing, typography } from "../theme";
 import { TrustBuddy } from "./TrustBuddy";
 
-export function SavedImpact({ impact }: { impact: SavedImpactViewModel }) {
+export function SavedImpact({ impact, day = "오늘" }: { impact: SavedImpactViewModel; day?: string }) {
   return (
     <View style={styles.card} accessibilityLabel={`${impact.confirmation}. 남은 칼로리 ${impact.remainingCaloriesKcal}킬로칼로리`}>
       <View style={styles.header}>
@@ -12,8 +12,8 @@ export function SavedImpact({ impact }: { impact: SavedImpactViewModel }) {
         </View>
         <TrustBuddy size={96} pose="celebrate" />
       </View>
-      <Text style={styles.title}>오늘 남은 칼로리는 {impact.remainingCaloriesKcal.toLocaleString()}kcal예요.</Text>
-      <Text style={styles.body}>{impact.nextMealSuggestion}</Text>
+      <Text style={styles.title}>{day} 남은 칼로리는 {impact.remainingCaloriesKcal.toLocaleString()}kcal예요.</Text>
+      {day === "오늘" ? <Text style={styles.body}>{impact.nextMealSuggestion}</Text> : null}
     </View>
   );
 }

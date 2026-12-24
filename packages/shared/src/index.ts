@@ -1,3 +1,9 @@
+import type { FastingRecord, RoutineExerciseInput, TrainingEnergyRange, WaterDay, WorkoutHistoryExercise, WorkoutSetType, BodyPart } from "./features";
+import { fromApi } from "./wire";
+
+export * from "./features";
+export { fromApi, toApi } from "./wire";
+
 export type GoalType = "lose" | "maintain" | "gain" | "recomp";
 export type ActivityLevel = "sedentary" | "light" | "moderate" | "high" | "athlete";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
@@ -98,6 +104,8 @@ export interface DashboardMeal {
   caloriesKcal: number;
   confidenceLabel: ConfidenceLabel;
   nutrition?: NutritionTarget;
+  /** Local clock time, "HH:MM". */
+  eatenAt?: string;
 }
 
 export interface DashboardTodayResponse {
@@ -259,6 +267,7 @@ export interface ApiDashboardMeal {
   meal_type: MealType;
   calories_kcal: number;
   confidence_label: ConfidenceLabel;
+  eaten_at?: string | null;
   nutrition?: ApiNutritionTarget | null;
 }
 
@@ -466,6 +475,7 @@ export function mapApiDashboardToday(response: ApiDashboardTodayResponse): Dashb
       mealType: meal.meal_type,
       caloriesKcal: meal.calories_kcal,
       confidenceLabel: meal.confidence_label,
+      eatenAt: meal.eaten_at ?? undefined,
       nutrition: meal.nutrition ? mapApiNutritionTarget(meal.nutrition) : undefined
     }))
   };
@@ -590,6 +600,8 @@ export interface CoachNutritionSnapshot {
 export interface CoachTrainingSnapshot {
   plannedSessions: number;
   completedSessions: number;
+  completedThisWeek?: number;
+  nextWorkoutDayId?: string;
   nextWorkoutTitle?: string;
   recoveryMessage: string;
 }
@@ -600,6 +612,8 @@ export interface CoachDashboard {
   nutrition: CoachNutritionSnapshot;
   training: CoachTrainingSnapshot;
   meals: DashboardMeal[];
+  water?: WaterDay;
+  fasting?: FastingRecord;
   nextAction: { type: "log_meal" | "start_workout" | "check_in" | "recover"; title: string; detail: string };
 }
 
@@ -655,6 +669,9 @@ export interface WorkoutExercise {
   targetRir: number;
   restSeconds: number;
   rationale: string;
+  catalogId?: string;
+  bodyPart?: BodyPart;
+  note?: string;
   lastPerformance?: WorkoutExercisePerformanceSnapshot;
   progressionAction: "collect_baseline" | "increase" | "hold" | "reduce";
   recommendedLoadKg?: number;
@@ -678,6 +695,8 @@ export interface WorkoutSetLog {
   repsCompleted?: number;
   durationSeconds?: number;
   loadKg?: number;
+  distanceKm?: number;
+  setType?: WorkoutSetType;
 }
 
 export interface WorkoutSessionInput {
@@ -688,6 +707,10 @@ export interface WorkoutSessionInput {
   completedExerciseIds: string[];
   exercisePerformance: WorkoutExercisePerformance[];
   sessionRpe?: number;
+  note?: string;
+  /** Exercises swapped in or added for this workout only. */
+  sessionExercises?: RoutineExerciseInput[];
+  idempotencyKey?: string;
 }
 
 export interface WorkoutDay {
@@ -722,6 +745,9 @@ export interface WorkoutSession {
   sessionRpe?: number;
   completed: boolean;
   feedback: string;
+  workoutTitle?: string;
+  newRecords?: string[];
+  energy?: TrainingEnergyRange;
   createdAt: string;
 }
 
@@ -731,6 +757,7 @@ export interface WorkoutExercisePerformance {
   repsCompleted?: number;
   loadKg?: number;
   effort?: WorkoutEffort;
+  note?: string;
   completedSets?: WorkoutSetLog[];
 }
 
@@ -744,6 +771,9 @@ export interface WorkoutHistoryItem {
   exerciseCount: number;
   setsCompleted?: number;
   totalVolumeKg: number;
+  exercises?: WorkoutHistoryExercise[];
+  note?: string;
+  energy?: TrainingEnergyRange;
 }
 
 export interface WorkoutHistory {
@@ -813,8 +843,10 @@ export interface ApiCoachDashboard {
   profile_id: string;
   date: string;
   nutrition: { target: ApiNutritionTarget; consumed: ApiNutritionTarget; remaining: ApiNutritionTarget; protein_progress: number; guidance: string };
-  training: { planned_sessions: number; completed_sessions: number; next_workout_title?: string | null; recovery_message: string };
+  training: { planned_sessions: number; completed_sessions: number; completed_this_week?: number; next_workout_day_id?: string | null; next_workout_title?: string | null; recovery_message: string };
   meals?: ApiDashboardMeal[];
+  water?: unknown;
+  fasting?: unknown;
   next_action: { type: CoachDashboard["nextAction"]["type"]; title: string; detail: string };
 }
 
@@ -867,6 +899,8 @@ interface ApiWorkoutSetLog {
   reps_completed?: number | null;
   duration_seconds?: number | null;
   load_kg?: number | null;
+  distance_km?: number | null;
+  set_type?: WorkoutSetType;
 }
 
 export interface ApiWorkoutPlan {
@@ -875,7 +909,7 @@ export interface ApiWorkoutPlan {
   goal_type: GoalType;
   days_per_week: number;
   session_minutes: number;
-  days: { id: string; title: string; focus: string; exercises: { id: string; name: string; sets: number; reps: string; target_rir: number; rest_seconds: number; rationale: string; last_performance?: { sets_completed: number; reps_completed?: number | null; load_kg?: number | null; effort?: WorkoutEffort | null; completed_sets?: ApiWorkoutSetLog[] | null; performed_on: string } | null; progression_action?: WorkoutExercise["progressionAction"]; recommended_load_kg?: number | null; recommended_reps?: number | null; recommendation_reason?: string }[] }[];
+  days: { id: string; title: string; focus: string; exercises: { id: string; name: string; sets: number; reps: string; target_rir: number; rest_seconds: number; rationale: string; catalog_id?: string | null; body_part?: BodyPart | null; note?: string | null; last_performance?: { sets_completed: number; reps_completed?: number | null; load_kg?: number | null; effort?: WorkoutEffort | null; completed_sets?: ApiWorkoutSetLog[] | null; performed_on: string } | null; progression_action?: WorkoutExercise["progressionAction"]; recommended_load_kg?: number | null; recommended_reps?: number | null; recommendation_reason?: string }[] }[];
   personalization_basis: string[];
   progression_rule: string;
   safety_note: string;
@@ -901,6 +935,9 @@ export interface ApiWorkoutSession {
   session_rpe?: number | null;
   completed: boolean;
   feedback: string;
+  workout_title?: string | null;
+  new_records?: string[];
+  energy?: unknown;
   created_at: string;
 }
 
@@ -917,6 +954,9 @@ export interface ApiWorkoutHistory {
     exercise_count: number;
     sets_completed?: number;
     total_volume_kg: number;
+    exercises?: unknown[];
+    note?: string | null;
+    energy?: unknown;
   }>;
   summary: string;
 }
@@ -982,6 +1022,8 @@ export function mapApiCoachDashboard(value: ApiCoachDashboard): CoachDashboard {
     training: {
       plannedSessions: value.training.planned_sessions,
       completedSessions: value.training.completed_sessions,
+      completedThisWeek: value.training.completed_this_week,
+      nextWorkoutDayId: value.training.next_workout_day_id ?? undefined,
       nextWorkoutTitle: value.training.next_workout_title ?? undefined,
       recoveryMessage: value.training.recovery_message
     },
@@ -991,8 +1033,11 @@ export function mapApiCoachDashboard(value: ApiCoachDashboard): CoachDashboard {
       mealType: meal.meal_type,
       caloriesKcal: meal.calories_kcal,
       confidenceLabel: meal.confidence_label,
+      eatenAt: meal.eaten_at ?? undefined,
       nutrition: meal.nutrition ? mapApiNutritionTarget(meal.nutrition) : undefined
     })),
+    water: fromApi<WaterDay | undefined>(value.water),
+    fasting: fromApi<FastingRecord | undefined>(value.fasting),
     nextAction: value.next_action
   };
 }
@@ -1062,6 +1107,9 @@ export function mapApiWorkoutPlan(value: ApiWorkoutPlan): WorkoutPlan {
         targetRir: exercise.target_rir,
         restSeconds: exercise.rest_seconds,
         rationale: exercise.rationale,
+        catalogId: exercise.catalog_id ?? undefined,
+        bodyPart: exercise.body_part ?? undefined,
+        note: exercise.note ?? undefined,
         lastPerformance: exercise.last_performance
           ? {
               setsCompleted: exercise.last_performance.sets_completed,
@@ -1105,6 +1153,9 @@ export function mapApiWorkoutSession(value: ApiWorkoutSession): WorkoutSession {
     sessionRpe: value.session_rpe ?? undefined,
     completed: value.completed,
     feedback: value.feedback,
+    workoutTitle: value.workout_title ?? undefined,
+    newRecords: value.new_records ?? [],
+    energy: fromApi<TrainingEnergyRange | undefined>(value.energy),
     createdAt: value.created_at
   };
 }
@@ -1114,7 +1165,9 @@ function mapApiWorkoutSet(value: ApiWorkoutSetLog): WorkoutSetLog {
     setNumber: value.set_number,
     repsCompleted: value.reps_completed ?? undefined,
     durationSeconds: value.duration_seconds ?? undefined,
-    loadKg: value.load_kg ?? undefined
+    loadKg: value.load_kg ?? undefined,
+    distanceKm: value.distance_km ?? undefined,
+    setType: value.set_type
   };
 }
 
@@ -1131,7 +1184,10 @@ export function mapApiWorkoutHistory(value: ApiWorkoutHistory): WorkoutHistory {
       completed: session.completed,
       exerciseCount: session.exercise_count,
       setsCompleted: session.sets_completed,
-      totalVolumeKg: session.total_volume_kg
+      totalVolumeKg: session.total_volume_kg,
+      exercises: fromApi<WorkoutHistoryExercise[] | undefined>(session.exercises),
+      note: session.note ?? undefined,
+      energy: fromApi<TrainingEnergyRange | undefined>(session.energy)
     })),
     summary: value.summary
   };
