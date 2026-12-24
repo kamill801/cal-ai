@@ -25,7 +25,7 @@
 6. 운동 완료를 기록하고 Today, Progress, Weekly Coach 화면을 갱신한다.
 7. 식사 5회와 체중 2회 이후에는 목표를 자동 변경하지 않고 칼로리 조정안을 제안한다.
 
-OpenAI 음식 이미지 분석은 provider seam 뒤에 구현되어 있다. 서버에서 `AI_PROVIDER=openai`와 API key를 설정한 경우 private R2 이미지를 짧은 수명의 presigned GET URL로 읽고, Responses API strict JSON schema 결과를 영속화한다. 결정론적 mock은 로컬 개발 fallback으로 유지한다. 신체 이미지 분석은 별도 `BODY_AI_PROVIDER`와 명시적 사용자 동의로만 활성화하며 체지방률, 질환, 외모, 신원 같은 민감 추론을 금지한다. 모바일은 업로드 전에 긴 변을 줄이고 JPEG로 반복 압축해 900KB 이하를 목표로 한다.
+음식 사진 분석, AI 대화, 글로 식사 추정하기는 Claude API를 쓴다(2026-12-24에 OpenAI에서 변경). 서버에서 `AI_PROVIDER=anthropic`과 `ANTHROPIC_API_KEY`를 설정하며, 모델은 `ANTHROPIC_MODEL`로 바꿀 수 있고 기본값은 `claude-opus-5-6`이다. 서버가 private R2 이미지를 짧은 수명의 presigned GET URL로 읽어 이미지 데이터로 보내고, JSON schema에 맞춘 결과를 영속화한다. 세 기능 모두 AI 동의(`ai_text_consent`, 받는 곳 `anthropic`)가 저장된 프로필만 쓸 수 있으며, 앱은 처음 쓸 때 한 번만 묻는다. 결정론적 mock은 로컬 개발 fallback으로 유지한다. 신체 이미지 분석은 별도 `BODY_AI_PROVIDER`와 명시적 사용자 동의로만 활성화하며 체지방률, 질환, 외모, 신원 같은 민감 추론을 금지한다. 모바일은 업로드 전에 긴 변을 줄이고 JPEG로 반복 압축해 900KB 이하를 목표로 한다.
 
 ## 2. Recommended Technical Direction
 
@@ -1254,11 +1254,10 @@ IMAGE_UPLOAD_MAX_BYTES=8000000
 IMAGE_TTL_DAYS=30
 UPLOAD_SOFT_LIMIT_BYTES=8000000000
 CRON_SECRET=
-AI_PROVIDER_API_KEY=
 AI_PROVIDER=mock
 BODY_AI_PROVIDER=mock
-AI_MODEL_VISION=
-AI_MODEL_TEXT=
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=
 AUTH_PROVIDER=disabled
 SUPABASE_URL=
 SUPABASE_JWT_ALGORITHM=ES256

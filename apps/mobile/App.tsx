@@ -11,8 +11,9 @@ import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession
 import { flowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
 import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
+import { AiConsent } from "./src/components/AiConsent";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
-import { confirmAction, showMessage } from "./src/components/ui";
+import { confirmAction, FormScroll, showMessage } from "./src/components/ui";
 import { useDiary, withFasting } from "./src/diary/useDiary";
 import { dayTitle, requestKeys } from "./src/flow/diary";
 import { mealTypeForTime } from "./src/flow/mealTypeForTime";
@@ -26,7 +27,6 @@ import { GoalSettingsScreen } from "./src/screens/GoalSettingsScreen";
 import { MealEntryScreen, type MealEntryMode, type MealPrefill } from "./src/screens/MealEntryScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { PrivacyConsentScreen } from "./src/screens/PrivacyConsentScreen";
-import { MealPhotoConsentScreen } from "./src/screens/MealPhotoConsentScreen";
 import { PlanScreen } from "./src/screens/PlanScreen";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ReviewResultScreen } from "./src/screens/ReviewResultScreen";
@@ -45,6 +45,7 @@ import { colors } from "./src/theme";
 type AppScreen = "onboarding" | "safety" | "plan" | "goals" | MainTab;
 /** The meal form, opened from a day, from a saved meal or from an AI estimate. */
 type MealForm = { readonly mode: MealEntryMode; readonly date: string; readonly meal?: EditableMeal; readonly prefill?: MealPrefill };
+type PhotoRequest = { readonly pick: () => Promise<MealImagePickerResult>; readonly date: string };
 
 export default function App() {
   const auth = useAuthSession();
@@ -97,12 +98,13 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const [analyticsSuspended, setAnalyticsSuspended] = useState(false);
   const [today, setToday] = useState(todayIso);
   const [mealForm, setMealForm] = useState<MealForm>();
+  /** The answer to the AI notice given or found missing since the app opened; newer than any dashboard read. */
+  const [aiAnswer, setAiAnswer] = useState<boolean>();
+  const [photoAwaitingConsent, setPhotoAwaitingConsent] = useState<PhotoRequest>();
   const [goals, setGoals] = useState<{ readonly from: "today" | "progress"; readonly proposedKcal?: number }>({ from: "today" });
   const [repeatKeys] = useState(() => requestKeys("repeat"));
   const [resumes, setResumes] = useState(0);
   const [coachOpened, setCoachOpened] = useState(false);
-  const [mealPhotoSource, setMealPhotoSource] = useState<"camera" | "library">();
-  const [mealPhotoPickerBusy, setMealPhotoPickerBusy] = useState(false);
   const mealPhotoPickerInFlight = useRef(false);
   const [privacySaveIntent, setPrivacySaveIntent] = useState<{ health: boolean; analytics: boolean }>();
   const privacyAccess = useRef({ active: true, health: false, analytics: false });
@@ -126,8 +128,10 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     return session?.user.id === userId ? session?.access_token : undefined;
   }, [userId]);
   const apiClient = useMemo(() => {
-    const client = createCalAiApiClient(undefined, accessToken, () => {
-      if (activeApiClient.current === client) consentRequired();
+    const client = createCalAiApiClient(undefined, accessToken, (consent) => {
+      if (activeApiClient.current !== client) return;
+      if (consent === "ai") setAiAnswer(false);
+      else consentRequired();
     }, streamingFetch as unknown as StreamFetch);
     return client;
   }, [accessToken, consentRequired]);
@@ -138,6 +142,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   const analyticsClient = useMemo(() => createAnalyticsEventClient(undefined, accessToken, scope,
     () => activeApiClient.current === apiClient && privacyAccess.current.active && privacyAccess.current.health && privacyAccess.current.analytics,
     () => { if (activeApiClient.current === apiClient) { apiClient.clearPrivacyConsent(); consentRequired(); } }), [accessToken, scope, apiClient, consentRequired]);
+  const aiConsented = aiAnswer ?? coachDashboard?.aiConsented ?? false;
   const diary = useDiary({ api: apiClient, profileId, today, dashboard: coachDashboard, enabled: healthConsentAccepted && sessionReady && !ageRestricted });
   const workoutDrafts = useMemo(() => profileId ? createWorkoutDraftStore(profileId, scope) : undefined, [profileId, scope]);
   const photoSource = state.selectedImageUri ? { uri: state.selectedImageUri } : undefined;
@@ -299,6 +304,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
           if (!isDeletedProfile) await clearProfileId(scope);
           setProfileId(undefined);
           setCoachDashboard(undefined);
+          setAiAnswer(undefined);
           setWorkoutPlan(undefined);
           setWorkoutHistory(undefined);
           setProgress(undefined);
@@ -904,30 +910,41 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   }
 
   async function startScanFromCamera(): Promise<void> {
-    mealPhotoDate.current = appScreen === "today" ? diary.date : todayIso();
-    setMealPhotoSource("camera");
+    await startMealPhoto({ pick: captureMealImageWithCamera, date: appScreen === "today" ? diary.date : todayIso() });
   }
 
   async function startScanFromLibrary(): Promise<void> {
-    mealPhotoDate.current = diary.date;
-    setMealPhotoSource("library");
+    await startMealPhoto({ pick: pickMealImageFromLibrary, date: diary.date });
   }
 
-  async function acceptMealPhotoSharing(): Promise<void> {
-    if (!mealPhotoSource || mealPhotoPickerInFlight.current || !privacyAccess.current.active || !privacyAccess.current.health) return;
+  async function changeAiConsent(accepted: boolean): Promise<void> {
+    if (!profileId) return;
+    await apiClient.setAiConsent(profileId, accepted);
+    setAiAnswer(accepted);
+  }
+
+  async function startMealPhoto(request: PhotoRequest): Promise<void> {
+    if (aiConsented) await pickMealPhoto(request);
+    else setPhotoAwaitingConsent(request);
+  }
+
+  async function acceptAndPickPhoto(request: PhotoRequest): Promise<void> {
+    await changeAiConsent(true);
+    setPhotoAwaitingConsent(undefined);
+    await pickMealPhoto(request);
+  }
+
+  async function pickMealPhoto({ pick, date }: PhotoRequest): Promise<void> {
+    if (mealPhotoPickerInFlight.current || !privacyAccess.current.active || !privacyAccess.current.health) return;
     mealPhotoPickerInFlight.current = true;
-    setMealPhotoPickerBusy(true);
+    mealPhotoDate.current = date;
     try {
-      const result = await (mealPhotoSource === "camera" ? captureMealImageWithCamera() : pickMealImageFromLibrary());
+      const result = await pick();
       if (privacyAccess.current.active && privacyAccess.current.health) handleMealImageResult(result);
     } catch (error) {
       if (privacyAccess.current.active) showImagePickerError(error);
     } finally {
       mealPhotoPickerInFlight.current = false;
-      if (privacyAccess.current.active) {
-        setMealPhotoSource(undefined);
-        setMealPhotoPickerBusy(false);
-      }
     }
   }
 
@@ -1014,6 +1031,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
     setPrivacyConsent(undefined);
     setProfileId(undefined);
     setCoachDashboard(undefined);
+    setAiAnswer(undefined);
     setWorkoutPlan(undefined);
     setWorkoutHistory(undefined);
     setProgress(undefined);
@@ -1277,20 +1295,18 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
   }
 
   // Forms open over the tabs, which stay mounted so a running workout or an AI reply is not lost.
-  const tabsVisible = state.screen === "today" && !mealPhotoSource && !mealForm;
-  const quietMainScreen = mealPhotoSource ? false : mealForm ? true : tabsVisible && appScreen !== "onboarding" && appScreen !== "plan";
+  const tabsVisible = state.screen === "today" && !mealForm && !photoAwaitingConsent;
+  const quietMainScreen = mealForm || photoAwaitingConsent ? true : tabsVisible && appScreen !== "onboarding" && appScreen !== "plan";
   return (
     <SafeAreaView style={[styles.safeArea, quietMainScreen && styles.quietSafeArea]}>
       <StatusBar style="dark" />
       <View style={styles.content}>
       {safety}
-      {mealPhotoSource ? (
-        <MealPhotoConsentScreen busy={mealPhotoPickerBusy}
-          onAccept={() => void acceptMealPhotoSharing()}
-          onCancel={() => { if (!mealPhotoPickerInFlight.current) setMealPhotoSource(undefined); }} />
+      {photoAwaitingConsent ? (
+        <FormScroll><AiConsent onAccept={() => acceptAndPickPhoto(photoAwaitingConsent)} onDecline={() => setPhotoAwaitingConsent(undefined)} /></FormScroll>
       ) : null}
-      {mealForm && profileId && !mealPhotoSource ? (
-        <MealEntryScreen api={apiClient} profileId={profileId} today={today} date={mealForm.date} initialMode={mealForm.mode} meal={mealForm.meal} prefill={mealForm.prefill}
+      {mealForm && profileId ? (
+        <MealEntryScreen api={apiClient} profileId={profileId} aiConsented={aiConsented} onAiConsent={changeAiConsent} today={today} date={mealForm.date} initialMode={mealForm.mode} meal={mealForm.meal} prefill={mealForm.prefill}
           onClose={() => setMealForm(undefined)}
           onSaved={(date) => {
             trackEvent("meal_saved", "today");
@@ -1403,7 +1419,7 @@ function OwnerApp({ auth, scope }: { auth: AuthSessionState; scope: string }) {
       ) : null}
       {profileId && coachOpened ? (
         <View style={{ flex: 1, display: tabsVisible && appScreen === "coach" ? "flex" : "none" }}>
-          <CoachScreen key={profileId} api={apiClient} profileId={profileId} today={today} visible={tabsVisible && appScreen === "coach"} report={weeklyCoach} status={coachStatus} error={coachError} onRetry={() => void recordsChanged()}
+          <CoachScreen key={profileId} api={apiClient} profileId={profileId} today={today} visible={tabsVisible && appScreen === "coach"} aiConsented={aiConsented} onAiConsent={changeAiConsent} report={weeklyCoach} status={coachStatus} error={coachError} onRetry={() => void recordsChanged()}
             onMealSaved={() => void recordsChanged()}
             onEditMeal={(estimate, chatReplyId) => setMealForm({ mode: "manual", date: today, prefill: { ...estimate, source: "ai_chat", chatReplyId } })} />
         </View>

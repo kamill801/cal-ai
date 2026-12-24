@@ -268,7 +268,7 @@ test("the consent form is not shown before the server says whether the person ag
 
 function appHarness(initialStatus, deletionIntent = false) {
   const h = hooksHarness();
-  const calls = { health: 0, events: 0, heartbeat: 0, clears: 0, puts: [], deletion: 0, profileDeletion: [], profileClears: 0, signOut: 0, photoPicker: [] };
+  const calls = { health: 0, events: 0, heartbeat: 0, clears: 0, puts: [], deletion: 0, profileDeletion: [], profileClears: 0, signOut: 0, photoPicker: [], aiConsent: [] };
   let pickPhoto = async () => ({ status: "cancelled" });
   let readStatus = async () => initialStatus;
   let writeStatus = async (input) => ({ ...input, consentedAt: "now" });
@@ -279,13 +279,16 @@ function appHarness(initialStatus, deletionIntent = false) {
   let clients = 0;
   let foreground;
   const repeats = [];
+  let dashboard = {};
+  let saveAiConsent = async () => {};
+  let consentRequired;
   let repeat = async () => {};
   const healthData = async (value) => { calls.health += 1; return value; };
   const messages = [];
   const api = {
     getPrivacyConsent: () => readStatus(), updatePrivacyConsent: async (input) => { calls.puts.push(input); return writeStatus(input); }, clearPrivacyConsent() {},
     getAuthenticatedProfile: () => healthData({ profileId: storedProfileId ?? null }),
-    getCoachDashboard: () => healthData({}), getProgress: () => healthData({ bodyCheckIns: [] }),
+    getCoachDashboard: () => healthData(dashboard), setAiConsent: async (...input) => { await saveAiConsent(); calls.aiConsent.push(input); }, getProgress: () => healthData({ bodyCheckIns: [] }),
     getWeeklyCoach: () => healthData({}), getWorkoutPlan: () => healthData({}), getWorkoutHistory: () => healthData({}), getNutritionTrend: () => healthData({ days: [] }),
     repeatMealLog: async (...input) => { repeats.push(input); return repeat(); },
     createOnboarding: async () => { calls.health += 1; return {}; },
@@ -297,10 +300,11 @@ function appHarness(initialStatus, deletionIntent = false) {
   const overrides = {
     react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value }, Platform: { OS: "web" }, Alert: {}, AppState: { addEventListener: (_name, listener) => { foreground = listener; return { remove() {} }; } }, useWindowDimensions: () => ({ width: 390, height: 844 }) },
     "expo-status-bar": { StatusBar: "StatusBar" }, "expo/fetch": { fetch: async () => { throw new Error("no stream in tests"); } },
-    "./src/components/ui": { confirmAction() {}, showMessage: (title) => messages.push(title) },
+    "./src/components/ui": { confirmAction() {}, FormScroll: "FormScroll", showMessage: (title) => messages.push(title) },
+    "./src/components/AiConsent": { AiConsent: "AiConsent" },
     "./src/session/workoutDraftStore": { createWorkoutDraftStore: () => ({}), clearWorkoutDraft: async () => {} },
     "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView" },
-    "./src/api": { ...apiExports, createCalAiApiClient: (_url, accessToken) => { clients += 1; api.accessToken = accessToken; return api; } },
+    "./src/api": { ...apiExports, createCalAiApiClient: (_url, accessToken, onConsentRequired) => { clients += 1; api.accessToken = accessToken; consentRequired = onConsentRequired; return api; } },
     "./src/analytics": { createAnalyticsEventClient: () => analytics, createForegroundHeartbeat: () => ({ start() { calls.heartbeat += 1; }, stop() {} }) },
     "./src/auth/useAuthSession": {}, "./src/api/imageUpload": {},
     "./src/auth/appleLogin": { usesAppleSignIn: () => false, requestAppleAuthorizationCode: async () => "cancelled" },
@@ -312,7 +316,7 @@ function appHarness(initialStatus, deletionIntent = false) {
     "./src/session/profileSession": { loadProfileId: async () => storedProfileId, clearProfileId: async () => { calls.profileClears += 1; await clearProfile(); }, saveProfileId: async () => {} },
     "./src/session/accountDeletionIntent": { readWebAccountDeletionIntent: () => deletionIntent, dismissWebAccountDeletionIntent() {} }
   };
-  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "MealPhotoConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "CoachScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
+  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "CoachScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
   overrides["./src/components/AppBottomNav"] = { AppBottomNav: "AppBottomNav" };
   const { OwnerApp } = moduleFrom(resolve(mobile, "App.tsx"), overrides, "\nexport { OwnerApp };\n");
   const props = { auth: { ready: true, enabled: true, session: { access_token: "a", user: { id: "a" } }, currentSession: async () => props.auth.session, signOut: async () => { calls.signOut += 1; return true; } }, scope: "user:a" };
@@ -332,62 +336,119 @@ function appHarness(initialStatus, deletionIntent = false) {
     profileCleanup: (callback) => { clearProfile = callback; },
     profile: (profileId) => { storedProfileId = profileId; },
     photoPicker: (callback) => { pickPhoto = callback; },
+    dashboard: (value) => { dashboard = value; },
+    aiConsent: (callback) => { saveAiConsent = callback; },
+    consentRequired: (kind) => consentRequired(kind),
     accountResult: (result) => { accountResult = result; },
     read: (callback) => { readStatus = callback; }, write: (callback) => { writeStatus = callback; } };
 }
 
 const clientStatus = (health = false, analytics = false) => ({ policyVersion: "future-policy", healthDataConsent: health, analyticsConsent: analytics, consentedAt: health ? "now" : null });
 
-test("photo sharing is unchecked, cannot continue without acceptance, and remains cancellable", () => {
+function words(tree) {
+  return nodes(tree).flatMap((node) => [node.props.label, ...node.children.flat(Infinity)]).filter((child) => typeof child === "string").join(" ");
+}
+
+function aiConsentHarness(props) {
   const h = hooksHarness();
-  const { MealPhotoConsentScreen } = moduleFrom(resolve(mobile, "src/screens/MealPhotoConsentScreen.tsx"), {
-    react: h.React, "react-native": { ...nativeComponents(), StyleSheet: { create: (value) => value } },
-    "./PrivacyConsentScreen": { ConsentCheckbox: "ConsentCheckbox" }
+  const opened = [];
+  const { AiConsent } = moduleFrom(resolve(mobile, "src/components/AiConsent.tsx"), {
+    react: h.React, "react-native": { ...nativeComponents(), Linking: { openURL: async (url) => { opened.push(url); } } },
+    "../api": { ApiClientError: class extends Error {}, getApiBaseUrl: () => "https://api.example.test" }, "../theme": { spacing: {} },
+    "./ui": { Notice: "Notice", OutlineButton: "OutlineButton", PrimaryButton: "PrimaryButton", TextButton: "TextButton", ui: {} }
   });
-  let accepts = 0;
-  const props = { busy: false, onAccept: () => { accepts += 1; }, onCancel() {} };
-  let tree = h.render(MealPhotoConsentScreen, props);
-  assert.equal(nodes(tree).find((node) => node.type === "ConsentCheckbox").props.checked, false);
-  const accept = () => nodes(tree).find((node) => node.props.accessibilityRole === "button" && node.props.onPress !== props.onCancel);
-  assert.equal(accept().props.disabled, true);
-  accept().props.onPress();
-  assert.equal(accepts, 0);
-  nodes(tree).find((node) => node.type === "ConsentCheckbox").props.onChange();
-  tree = h.render(MealPhotoConsentScreen, props);
-  accept().props.onPress();
-  assert.equal(accepts, 1);
-  tree = h.render(MealPhotoConsentScreen, { ...props, busy: true });
-  assert.equal(accept().props.disabled, true);
+  const render = () => h.render(AiConsent, props);
+  return { render, opened, button: (label) => nodes(render()).find((node) => node.props.label === label) };
+}
+
+test("only the first-use notice names Anthropic, and it says what is sent", () => {
+  const consent = aiConsentHarness({ onAccept: async () => {}, onDecline() {} });
+  const text = words(consent.render());
+  for (const part of ["Anthropic의 AI(Claude)", "음식 사진", "직접 쓴 글", "체중", "이름과 이메일은 보내지 않아요", "동의하지 않아도", "다시 묻지 않고"]) assert.ok(text.includes(part), part);
+  consent.button("개인정보처리방침 보기").props.onPress();
+  assert.deepEqual(consent.opened, ["https://api.example.test/privacy"]);
+  for (const file of ["App.tsx", "src/screens/PrivacyConsentScreen.tsx", "src/screens/SafetyPrivacyScreen.tsx", "src/screens/ChatPanel.tsx", "src/screens/MealEntryScreen.tsx"]) {
+    assert.doesNotMatch(readFileSync(resolve(mobile, file), "utf8"), /OpenAI|Anthropic|Claude/, file);
+  }
+});
+
+test("a failed save keeps the notice open and can be tried again", async () => {
+  let fail = true;
+  const consent = aiConsentHarness({ onAccept: async () => { if (fail) throw new Error("offline"); } });
+  assert.equal(consent.button("동의하지 않고 돌아가기"), undefined);
+  consent.button("동의하고 계속").props.onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(nodes(consent.render()).some((node) => node.props.tone === "error"));
+  assert.equal(consent.button("동의하고 계속").props.busy, false);
+  fail = false;
+  consent.button("동의하고 계속").props.onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!nodes(consent.render()).some((node) => node.props.tone === "error"));
+});
+
+test("the first photo asks once, and agreeing opens the picker and covers every AI feature", async () => {
+  const h = appHarness(clientStatus(true));
+  h.profile("photo-owner");
+  h.dashboard({ aiConsented: false });
+  await h.flush();
+  const today = () => h.component("TodayDashboardScreen");
+  today().props.onCaptureMeal();
+  await h.flush();
+  assert.deepEqual(h.calls.photoPicker, []);
+  h.component("AiConsent").props.onDecline();
+  await h.flush();
+  assert.equal(h.component("AiConsent"), undefined);
+  assert.deepEqual([h.calls.aiConsent, h.calls.photoPicker], [[], []]);
+
+  today().props.onPickMeal();
+  await h.flush();
+  h.aiConsent(async () => { throw new h.ApiClientError({ code: "x", message: "x" }); });
+  await assert.rejects(h.component("AiConsent").props.onAccept());
+  await h.flush();
+  assert.ok(h.component("AiConsent"));
+  assert.deepEqual(h.calls.photoPicker, []);
+
+  h.aiConsent(async () => {});
+  await h.component("AiConsent").props.onAccept();
+  await h.flush();
+  assert.deepEqual([h.calls.aiConsent.at(-1), h.calls.photoPicker], [["photo-owner", true], ["library"]]);
+  // The dashboard read earlier still says "not agreed"; the answer just given wins.
+  today().props.onCaptureMeal();
+  await h.flush();
+  assert.equal(h.component("AiConsent"), undefined);
+  assert.deepEqual(h.calls.photoPicker, ["library", "camera"]);
+  h.component("AppBottomNav").props.onSelect("coach");
+  await h.flush();
+  assert.equal(h.component("CoachScreen").props.aiConsented, true);
+
+  // Turned off in the coach screen, or refused by the server because another device turned it off.
+  await h.component("CoachScreen").props.onAiConsent(false);
+  await h.flush();
+  assert.equal(h.component("CoachScreen").props.aiConsented, false);
+  await h.component("CoachScreen").props.onAiConsent(true);
+  h.consentRequired("ai");
+  await h.flush();
+  assert.equal(h.component("CoachScreen").props.aiConsented, false);
+  assert.ok(!h.component("PrivacyConsentScreen"));
 });
 
 for (const [action, source] of [["onCaptureMeal", "camera"], ["onPickMeal", "library"]]) {
-  test(`ordinary ${source} entry requires per-photo acceptance and cancellation has no picker side effects`, async () => {
+  test(`${source} opens at once, ignores a second tap while open, and can be used again after cancelling`, async () => {
     const h = appHarness(clientStatus(true));
     h.profile("photo-owner");
-    await h.flush();
-    h.component("TodayDashboardScreen").props[action]();
-    await h.flush();
-    assert.ok(h.component("MealPhotoConsentScreen"));
-    assert.equal(h.calls.photoPicker.length, 0);
-    h.component("MealPhotoConsentScreen").props.onCancel();
-    await h.flush();
-    assert.equal(h.calls.photoPicker.length, 0);
-    h.component("TodayDashboardScreen").props[action]();
+    h.dashboard({ aiConsented: true });
     await h.flush();
     let finish;
     h.photoPicker(() => new Promise((resolve) => { finish = resolve; }));
-    const consent = h.component("MealPhotoConsentScreen");
-    consent.props.onAccept();
-    consent.props.onAccept();
+    h.component("TodayDashboardScreen").props[action]();
+    h.component("TodayDashboardScreen").props[action]();
     await h.flush();
     assert.deepEqual(h.calls.photoPicker, [source]);
-    assert.equal(h.component("MealPhotoConsentScreen").props.busy, true);
     finish({ status: "cancelled" });
     await h.flush();
     h.component("TodayDashboardScreen").props[action]();
     await h.flush();
-    assert.ok(h.component("MealPhotoConsentScreen"));
-    assert.equal(h.calls.photoPicker.length, 1);
+    assert.deepEqual(h.calls.photoPicker, [source, source]);
   });
 }
 

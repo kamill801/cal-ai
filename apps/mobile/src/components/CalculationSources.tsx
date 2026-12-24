@@ -46,7 +46,7 @@ export const calculationMethods: readonly Method[] = [
   },
   {
     title: "사진과 AI가 추정한 영양값",
-    body: "음식 사진이나 글로 OpenAI의 AI가 추정한 값이에요. 조리법과 먹은 양에 따라 달라져요. 저장하기 전에 확인하고 고칠 수 있어요.",
+    body: "음식 사진이나 글로 AI가 추정한 값이에요. 조리법과 먹은 양에 따라 달라져요. 저장하기 전에 확인하고 고칠 수 있어요.",
     sources: []
   }
 ];

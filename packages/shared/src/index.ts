@@ -614,6 +614,8 @@ export interface CoachDashboard {
   meals: DashboardMeal[];
   water?: WaterDay;
   fasting?: FastingRecord;
+  /** Whether this person agreed to the AI notice. */
+  aiConsented?: boolean;
   nextAction: { type: "log_meal" | "start_workout" | "check_in" | "recover"; title: string; detail: string };
 }
 
@@ -650,7 +652,7 @@ export interface BodyCheckIn {
   imageUploadId: string;
   view: "front" | "side" | "back";
   analysis: {
-    provider: "mock" | "openai";
+    provider: "mock" | "openai" | "anthropic";
     confidence: "limited";
     captureQuality: "good" | "retake_recommended";
     observations: { title: string; detail: string }[];
@@ -847,6 +849,7 @@ export interface ApiCoachDashboard {
   meals?: ApiDashboardMeal[];
   water?: unknown;
   fasting?: unknown;
+  ai_consented?: boolean;
   next_action: { type: CoachDashboard["nextAction"]["type"]; title: string; detail: string };
 }
 
@@ -1038,6 +1041,7 @@ export function mapApiCoachDashboard(value: ApiCoachDashboard): CoachDashboard {
     })),
     water: fromApi<WaterDay | undefined>(value.water),
     fasting: fromApi<FastingRecord | undefined>(value.fasting),
+    aiConsented: value.ai_consented,
     nextAction: value.next_action
   };
 }

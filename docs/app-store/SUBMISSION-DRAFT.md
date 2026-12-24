@@ -2,11 +2,13 @@
 
 App Store Connect에 그대로 옮겨 적을 값이다. 근거는 2026-12-19에 확인한 Apple 문서다(맨 아래 출처).
 
-**OpenAI 학습 공유: 끄기로 결정 (2026-12-19)**
-- 앱의 사진 동의 화면, 첫 동의 화면, 개인정보·안전 화면, `/privacy`에서 학습 공유 문구를 뺐다. 이제 "영양 분석에만 쓰고 모델 학습에는 공유하지 않는다"고 안내한다.
-- `/privacy` 문서 버전은 `2026-12-19.1`, 시행일은 2026-12-19로 올렸다. 공유 범위를 줄인 변경이라 기존 사용자에게 건강정보 동의를 다시 받지 않는다.
+**AI 제공자와 동의 (2026-12-24)**
+- 사진 분석, AI 대화, 글로 계산은 Anthropic의 Claude API로 처리한다. 이전에는 OpenAI를 썼다.
+- 동의는 AI 기능을 처음 쓸 때 한 번만 받는다. 이 화면에서만 Anthropic과 보내는 정보를 밝히고, 한 번 동의하면 다시 묻지 않는다. 자세한 내용은 `/privacy`에 둔다.
+- 이 안내와 동의는 없애지 않는다. App Store 심사 지침 5.1.2(i)가 외부 AI로 개인정보를 보내기 전에 알리고 명시적인 허락을 받으라고 요구한다.
+- 서버도 이 동의가 저장된 프로필만 AI로 보낸다. OpenAI 안내에 동의한 기록은 인정하지 않는다.
+- `/privacy` 문서 버전은 `2026-12-24.2`다. 첫 동의(건강정보) 문서 버전은 그대로라 기존 사용자에게 건강정보 동의를 다시 받지 않는다.
 - 운영자 할 일:
-  - OpenAI 대시보드의 데이터 공유(학습) 설정을 실제로 끈다. 꺼져 있어야 이 안내가 사실이 된다.
   - 운영 환경에 `PUBLIC_POLICY_VERSION`이나 `PUBLIC_POLICY_EFFECTIVE_DATE`가 설정돼 있으면, 지우거나 새 값으로 바꾼다.
 
 ## 1. 앱 정보
@@ -54,7 +56,7 @@ App Store Connect에 그대로 옮겨 적을 값이다. 근거는 2026-12-19에 
 체중 추세와 컨디션을 기록하면 한 주의 기록을 돌아보고 다음 주에 바꿀 한두 가지를 정리해줘요.
 
 ■ 내 정보는 내가 결정해요
-음식 사진은 보낼 때마다 OpenAI로 보내는 정보와 목적을 안내하고 동의를 받아요. 앱 안에서 기록 삭제와 계정 탈퇴를 할 수 있어요.
+AI 기능을 쓸 때 어떤 정보를 보내는지 처음에 안내하고 동의를 받아요. 앱 안에서 기록 삭제와 계정 탈퇴를 할 수 있어요.
 
 사진 기반 영양값은 추정치이며 조리법과 실제 섭취량에 따라 달라질 수 있어요. 말차는 의료기기가 아니며 질환의 진단·치료·예방을 위한 서비스가 아닙니다. 건강에 관한 판단이 필요하면 의사 등 전문가와 상담하세요. 만 18세 이상을 대상으로 합니다.
 ```
@@ -117,12 +119,12 @@ Use the demo account above with "이메일로 로그인" (Sign in with email) at
 
 MAIN FLOW
 1. Tap the green "기록" (camera) tab or "음식 사진 찍기" on the Today screen. Sample food photos are fine.
-2. Before any photo is sent, a consent screen ("음식 사진을 보내기 전에") explains that the selected food photo and meal type are sent to OpenAI to estimate nutrition. The user must tick the checkbox each time. Nothing is sent without consent.
+2. Third-party AI consent: the first time the user starts photo analysis, AI chat or a text meal estimate, the app shows a notice titled "AI 기능을 쓰기 전에 한 번만 확인해 주세요". It names Anthropic (Claude) and lists the data that is sent. Nothing is sent to Anthropic before the user taps "동의하고 계속" (Agree and continue). The app asks only once. If the user declines, manual logging and all other features still work. AI can be turned off at any time in 코치 > AI 대화 > AI 설정.
 3. The app shows an estimated calorie range, may ask one clarifying question, and lets the user edit values before saving.
 Other tabs: 운동 (workout plan and set logging), 변화 (weight trend), 코치 (weekly summary).
 
 THIRD PARTIES
-OpenAI (food photo nutrition estimation), Supabase (authentication), Kakao (optional login). Health data is never used for advertising or tracking.
+Anthropic (Claude API: food photo and text nutrition estimation, AI chat), Supabase (authentication), Kakao (optional login). Health data is never used for advertising or tracking.
 
 PRIVACY AND ACCOUNT DELETION
 Today tab > "개인정보·안전" (Privacy and safety). Users can withdraw health-data consent, turn optional analytics off, delete all app data, or delete the account ("계정 탈퇴", type "탈퇴" to confirm). For Sign in with Apple users, the app re-authenticates with Apple and the server revokes the Apple token after the deletion is accepted.

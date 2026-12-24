@@ -38,7 +38,7 @@ from app.schemas import (
     RetentionCleanupResponse,
     SavedImpactResponse,
 )
-from app.chat_routes import router as chat_router
+from app.chat_routes import AI_CONSENT_MESSAGE, router as chat_router
 from app.coach_routes import router as coach_router
 from app.diary_routes import router as diary_router
 from app.training_routes import router as training_router
@@ -55,6 +55,7 @@ from app.account_routes import (
 )
 from app.analytics_routes import billing_router, router as analytics_router
 from app.billing_routes import webhook_router as billing_webhook_router
+from app.services.ai_consent import ai_allowed
 from app.services.analysis_provider import (
     AnalysisProviderConfigurationError,
     AnalysisProviderDryRunError,
@@ -67,6 +68,7 @@ from app.services.analysis_results import apply_manual_nutrition_override, apply
 from app.services.analytics_repository import get_analytics_repository
 from app.services.analysis_quota import LIMIT_REACHED_CODE, analysis_quota, limit_reached_message, quota_enforced
 from app.services.account_deletion import AccountDeletionError, run_account_deletion_jobs
+from app.services.claude import claude_problem
 from app.services.image_uploads import ImageUploadError, complete_presigned_image_upload, create_mock_image_upload, create_presigned_image_upload, resolve_analysis_image_reference, resolve_image_reference
 from app.services.image_retention import cleanup_expired_image_uploads
 from app.services.mock_analysis import get_mock_dashboard_today
@@ -302,6 +304,16 @@ def health() -> HealthResponse:
     return HealthResponse(status="ok", service="cal-ai-api")
 
 
+def ai_readiness(setting: str) -> ReadyDependencyResponse:
+    provider = os.environ.get(setting, "mock").strip().lower() or "mock"
+    if provider == "mock":
+        return ReadyDependencyResponse(status="ok", provider="mock", message="deterministic mock answers enabled")
+    if provider != "anthropic":
+        return ReadyDependencyResponse(status="misconfigured", provider=provider, message="unsupported AI provider")
+    problem = claude_problem(os.environ)
+    return ReadyDependencyResponse(status="misconfigured" if problem else "ok", provider="anthropic", message=problem or "Claude configured")
+
+
 @app.get("/ready", response_model=ReadyResponse)
 def ready() -> ReadyResponse:
     database_status = ReadyDependencyResponse(status="ok", provider="sqlite-or-postgres")
@@ -317,37 +329,8 @@ def ready() -> ReadyResponse:
         provider=storage_readiness.provider,
         message=storage_readiness.message,
     )
-    provider_name = os.environ.get("AI_PROVIDER", "mock").strip().lower() or "mock"
-    if provider_name == "mock":
-        ai_status = ReadyDependencyResponse(status="ok", provider="mock", message="deterministic mock analysis enabled")
-    elif provider_name == "openai" and (os.environ.get("AI_MODEL_VISION") or "").startswith("sk-"):
-        ai_status = ReadyDependencyResponse(
-            status="misconfigured",
-            provider="openai",
-            message="OpenAI vision model is invalid",
-        )
-    elif provider_name == "openai" and os.environ.get("AI_PROVIDER_API_KEY"):
-        ai_status = ReadyDependencyResponse(
-            status="ok",
-            provider="openai",
-            message="vision model configured",
-        )
-    elif provider_name == "openai":
-        ai_status = ReadyDependencyResponse(status="misconfigured", provider="openai", message="OpenAI API key is missing")
-    else:
-        ai_status = ReadyDependencyResponse(status="misconfigured", provider=provider_name, message="unsupported AI provider")
-    body_provider = os.environ.get("BODY_AI_PROVIDER", "mock").strip().lower() or "mock"
-    if body_provider == "mock":
-        body_ai_status = ReadyDependencyResponse(status="ok", provider="mock", message="safe deterministic body observations enabled")
-    elif body_provider == "openai" and (os.environ.get("AI_MODEL_VISION") or "").startswith("sk-"):
-        body_ai_status = ReadyDependencyResponse(status="misconfigured", provider="openai", message="OpenAI vision model is invalid")
-    elif body_provider == "openai" and os.environ.get("AI_PROVIDER_API_KEY"):
-        body_ai_status = ReadyDependencyResponse(status="ok", provider="openai", message="consent-gated vision model configured")
-    elif body_provider == "openai":
-        body_ai_status = ReadyDependencyResponse(status="misconfigured", provider="openai", message="OpenAI API key is missing")
-    else:
-        body_ai_status = ReadyDependencyResponse(status="misconfigured", provider=body_provider, message="unsupported body AI provider")
-
+    ai_status = ai_readiness("AI_PROVIDER")
+    body_ai_status = ai_readiness("BODY_AI_PROVIDER")
     auth_provider = os.environ.get("AUTH_PROVIDER", "disabled").strip().lower() or "disabled"
     auth_algorithm = (os.environ.get("SUPABASE_JWT_ALGORITHM") or "").strip().upper()
     if auth_provider == "disabled":
@@ -559,6 +542,7 @@ def create_analysis_job(
 ) -> AnalysisJobCreateResponse:
     try:
         owner_id = getattr(request.state, "user_id", None)
+        provider = get_analysis_provider()
         if payload.profile_id:
             profile = get_coach_repository().get_profile(payload.profile_id)
             if profile is None or (owner_id and profile.owner_id != owner_id):
@@ -569,6 +553,13 @@ def create_analysis_job(
                     retryable=False,
                     kind="not_found",
                 )
+        # Only a provider that answers at once sends the photo outside; the mock never does.
+        if provider.processes_jobs_synchronously and not (
+            payload.profile_id and ai_allowed(payload.profile_id, get_coach_repository())
+        ):
+            raise api_error(
+                status_code=403, code="ai_consent_required", message=AI_CONSENT_MESSAGE, retryable=False, kind="validation",
+            )
         if owner_id and quota_enforced():
             _, _, _, entitled = get_analytics_repository().billing_snapshot(owner_id)
             quota = analysis_quota(owner_id=owner_id, entitled=entitled, repository=repository)
@@ -585,7 +576,6 @@ def create_analysis_job(
             repository=repository,
             owner_id=owner_id,
         )
-        provider = get_analysis_provider()
         response = provider.create_job(payload)
         if owner_id:
             response = response.model_copy(update={"analysis_job_id": f"{response.analysis_job_id}-{uuid4()}"})

@@ -177,7 +177,7 @@ export interface CalAiApiClient extends FeatureApi {
   deleteAccount(options?: { appleAuthorizationCode?: string }): Promise<{ status: "deleted" | "pending" }>;
 }
 
-export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: AccessToken, onConsentRequired?: () => void, streamFetch: StreamFetch = fetch as unknown as StreamFetch): CalAiApiClient {
+export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: AccessToken, onConsentRequired?: (consent: "privacy" | "ai") => void, streamFetch: StreamFetch = fetch as unknown as StreamFetch): CalAiApiClient {
   const root = baseUrl.replace(/\/+$/, "");
   let consent: PrivacyConsentStatus | undefined;
   let consentGeneration = 0;
@@ -188,7 +188,9 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: Ac
   const noteConsentError = (error: unknown): unknown => {
     if (error instanceof ApiClientError && ["health_data_consent_required", "analytics_consent_required"].includes(error.code)) {
       clearPrivacyConsent();
-      onConsentRequired?.();
+      onConsentRequired?.("privacy");
+    } else if (error instanceof ApiClientError && error.code === "ai_consent_required") {
+      onConsentRequired?.("ai");
     }
     return error;
   };

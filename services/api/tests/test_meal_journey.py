@@ -10,11 +10,12 @@ from fastapi.testclient import TestClient
 from app import main
 from app.privacy_routes import PRIVACY_CONSENT_VERSION
 from app.schemas import AnalysisResult, ClarificationRequest
-from app.services.analysis_provider import OpenAIAnalysisProvider, StructuredOutputMalformedError
+from app.services.analysis_provider import ClaudeAnalysisProvider, StructuredOutputMalformedError
 from app.services.analysis_results import apply_persisted_clarification
 from app.services.auth import AuthenticatedUser
 from app.services.mock_analysis import get_mock_analysis_job
 from app.services.persistence import SQLitePersistenceRepository
+from fake_claude import PHOTO, FakeClaude, message, text
 
 
 def model_result() -> dict:
@@ -71,21 +72,23 @@ def test_clarification_rejects_an_answer_to_a_different_question(answer):
 def test_invalid_model_nutrition_is_not_a_saveable_result(mutate):
     data = model_result()
     mutate(data)
-    provider = OpenAIAnalysisProvider(api_key="fixture", vision_model=None, text_model=None)
+    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-opus-5-6")
     with pytest.raises(StructuredOutputMalformedError):
         provider.parse_structured_output(json.dumps(data))
 
 
 @pytest.fixture
 def journey(monkeypatch):
-    calls = []
     output = model_result()
 
-    def transport(payload, _key):
-        calls.append(payload)
-        return json.dumps(output)
+    class Answers(FakeClaude):
+        def _answer(self, request):
+            self.answers = [message(text(output))]
+            return super()._answer(request)
 
-    provider = OpenAIAnalysisProvider(api_key="fixture", vision_model=None, text_model=None, responses_call=transport)
+    fake = Answers()
+    provider = ClaudeAnalysisProvider(api_key="fixture", model="claude-opus-5-6", connect=fake.connect)
+    monkeypatch.setattr(main, "resolve_analysis_image_reference", lambda *args, **kwargs: PHOTO)
     monkeypatch.setattr(main, "get_analysis_provider", lambda: provider)
     monkeypatch.setattr(main, "authenticate_bearer_token", lambda header: AuthenticatedUser(
         user_id=header.removeprefix("Bearer ") if header else "journey-owner",
@@ -101,7 +104,10 @@ def journey(monkeypatch):
             "training_frequency": "3-4",
         })
         assert profile.status_code == 200
-        yield client, profile.json()["profile_id"], calls, output
+        profile_id = profile.json()["profile_id"]
+        agreed = client.put(f"/v1/profiles/{profile_id}/chat/consent", json={"accepted": True, "recipient": "anthropic"})
+        assert agreed.json()["consented"] is True
+        yield client, profile_id, fake.sent, output
 
 
 def analyze(client, profile_id):

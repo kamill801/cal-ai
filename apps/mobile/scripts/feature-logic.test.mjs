@@ -227,7 +227,7 @@ test("a dropped connection keeps what arrived, and a stopped reply is not called
 test("the client streams chat with consent, converts names and reports a missing AI consent", async () => {
   const sent = [];
   const answers = [
-    { ok: false, status: 403, json: async () => ({ detail: { code: "ai_text_consent_required", message: "동의가 필요해요.", retryable: false, kind: "validation" } }), text: async () => "", body: null },
+    { ok: false, status: 403, json: async () => ({ detail: { code: "ai_consent_required", message: "동의가 필요해요.", retryable: false, kind: "validation" } }), text: async () => "", body: null },
     streamed([new TextEncoder().encode(event({ type: "done", reply, used_today: 1 }))])
   ];
   const { createCalAiApiClient } = load("src/api/client.ts");
@@ -237,7 +237,7 @@ test("the client streams chat with consent, converts names and reports a missing
   fetchStub = async () => ({ ok: true, status: 200, json: async () => ({ policy_version: "v", health_data_consent: true, analytics_consent: false, consented_at: "2026-12-24T00:00:00Z" }) });
   await client.getPrivacyConsent();
   const ask = (onEvent) => client.streamChat("p1", { message: "안녕", clientMessageId: "c1", loggedOn: "2026-12-24" }, { onEvent });
-  await assert.rejects(ask(() => {}), (error) => error.code === "ai_text_consent_required" && error.status === 403);
+  await assert.rejects(ask(() => {}), (error) => error.code === "ai_consent_required" && error.status === 403);
   const events = [];
   assert.equal(await ask((item) => events.push(item)), "finished");
   assert.equal(events[0].reply.replyTo, "m1");

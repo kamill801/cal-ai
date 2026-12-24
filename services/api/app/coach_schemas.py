@@ -52,6 +52,8 @@ class CoachDashboardResponse(BaseModel):
     next_action: CoachNextAction
     water: WaterDay = Field(default_factory=lambda: WaterDay(goal_ml=2000, total_ml=0))
     fasting: FastingRecord | None = None
+    # Whether the one-time AI notice was accepted, so the app knows before opening the camera.
+    ai_consented: bool = False
 
 
 class ProfileDeletionResponse(BaseModel):
@@ -99,7 +101,8 @@ class BodyObservation(BaseModel):
 
 
 class BodyCheckInAnalysis(BaseModel):
-    provider: Literal["mock", "openai"]
+    # "openai" stays readable for check-ins saved before the switch to Claude.
+    provider: Literal["mock", "openai", "anthropic"]
     confidence: Literal["limited"]
     capture_quality: Literal["good", "retake_recommended"]
     observations: list[BodyObservation]
@@ -110,7 +113,7 @@ class BodyCheckInAnalysis(BaseModel):
 
 class BodyAnalysisConsent(BaseModel):
     consented_at: str
-    provider: Literal["mock", "openai"]
+    provider: Literal["mock", "openai", "anthropic"]
     model: str
     policy_version: str
 

@@ -5,26 +5,24 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from http.client import HTTPException, HTTPSConnection
 from typing import Protocol
 
 from pydantic import ValidationError
 
 from app.chat_schemas import MealEstimate
-from app.services.analysis_provider import (
-    AnalysisProviderConfigurationError,
-    AnalysisProviderUnavailableError,
-    StructuredOutputMalformedError,
-    call_openai_responses,
-)
+from app.services.ai_errors import AnalysisProviderConfigurationError, StructuredOutputMalformedError
+from app.services.claude import Connect, FALLBACK, ask_json, claude_settings, create_client, provider_error
 
-# The hosting function stops at 60 seconds; end earlier so the partial answer can still be saved.
-STREAM_SECONDS = 50
-IDLE_SECONDS = 30
+# The hosting function stops at 60 seconds. The limit is checked whenever something arrives, so a stream can
+# run IDLE_SECONDS past STREAM_SECONDS; together they leave time to save the partial answer.
+STREAM_SECONDS = 38
+IDLE_SECONDS = 15
+ESTIMATE_SECONDS = 45
 MAX_MEAL_KCAL = 5000
-MAX_OUTPUT_TOKENS = 2000
+# Thinking counts toward this limit too; the instructions keep the visible answer short.
+MAX_OUTPUT_TOKENS = 6000
 MEAL_TOOL = "propose_meal_record"
 
 CHAT_INSTRUCTIONS = """You are the coach inside 말차, a Korean meal and workout diary app. Reply in Korean, in
@@ -53,6 +51,7 @@ never say it is saved. If the food or amount is too unclear to estimate, ask one
 instead. Do not call the tool for hypothetical meals or meals already in the records.
 """
 
+REFUSED = "이 내용에는 답하기 어려워요. 식사나 운동에 대해 물어봐 주세요."
 UNCLEAR_MEAL = "한 번에 계산하기 어려운 식사예요. 음식과 양을 나눠서 다시 적어 주세요."
 
 ESTIMATE_INSTRUCTIONS = """You estimate nutrition from a short Korean description of one meal in a diary app.
@@ -93,12 +92,12 @@ class ChatProvider(Protocol):
 def _meal_fields() -> dict[str, object]:
     return {
         "name": {"type": "string"},
-        "calories_low": {"type": "integer", "minimum": 0},
-        "calories_kcal": {"type": "integer", "minimum": 0},
-        "calories_high": {"type": "integer", "minimum": 0},
-        "protein_g": {"type": "integer", "minimum": 0},
-        "carbs_g": {"type": "integer", "minimum": 0},
-        "fat_g": {"type": "integer", "minimum": 0},
+        "calories_low": {"type": "integer"},
+        "calories_kcal": {"type": "integer"},
+        "calories_high": {"type": "integer"},
+        "protein_g": {"type": "integer"},
+        "carbs_g": {"type": "integer"},
+        "fat_g": {"type": "integer"},
         "assumption": {"type": "string"},
     }
 
@@ -123,93 +122,73 @@ def parse_estimate(data: Mapping[str, object], *, meal_type: str | None = None) 
         raise StructuredOutputMalformedError("meal_estimate_malformed") from exc
 
 
-class OpenAIChatProvider:
-    def __init__(
-        self,
-        *,
-        api_key: str,
-        model: str,
-        estimate_model: str,
-        reasoning_effort: str | None = None,
-        open_stream: Callable[[dict[str, object], str], Iterable[bytes]] | None = None,
-        responses_call: Callable[[dict[str, object], str], str] | None = None,
-    ) -> None:
+class ClaudeChatProvider:
+    def __init__(self, *, api_key: str, model: str, connect: Connect = create_client) -> None:
         self._api_key = api_key
         self._model = model
-        self._estimate_model = estimate_model
-        self._reasoning_effort = reasoning_effort
-        self._open_stream = open_stream or open_openai_stream
-        self._responses_call = responses_call or call_openai_responses
+        self._connect = connect
 
-    def build_stream_payload(self, *, context: str, turns: list[Turn], safety_id: str) -> dict[str, object]:
-        payload: dict[str, object] = {
+    def build_request(self, *, context: str, turns: list[Turn], safety_id: str) -> dict[str, object]:
+        return {
             "model": self._model,
-            "store": False,
-            "stream": True,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-            "safety_identifier": safety_id,
-            "instructions": CHAT_INSTRUCTIONS,
-            "input": [
+            "max_tokens": MAX_OUTPUT_TOKENS,
+            "metadata": {"user_id": safety_id},
+            "system": CHAT_INSTRUCTIONS,
+            "messages": [
                 {"role": "user", "content": f"앱 기록(JSON):\n{context}"},
                 *({"role": role, "content": text} for role, text in turns),
             ],
             "tools": [{
-                "type": "function",
                 "name": MEAL_TOOL,
                 "description": "Show the user an estimated meal they can check and save.",
                 "strict": True,
-                "parameters": _strict_object({
+                "input_schema": _strict_object({
                     **_meal_fields(), "meal_type": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"]},
                 }),
             }],
-            "parallel_tool_calls": False,
+            "tool_choice": {"type": "auto", "disable_parallel_tool_use": True},
+            "output_config": {"effort": "low"},
+            **FALLBACK,
         }
-        if self._reasoning_effort:
-            payload["reasoning"] = {"effort": self._reasoning_effort}
-        return payload
 
     def stream(self, *, context: str, turns: list[Turn], safety_id: str) -> Iterator[ChatEvent]:
-        payload = self.build_stream_payload(context=context, turns=turns, safety_id=safety_id)
+        from anthropic import AnthropicError, Timeout
+
+        request = self.build_request(context=context, turns=turns, safety_id=safety_id)
         answered = False
-        for event in read_events(self._open_stream(payload, self._api_key)):
-            kind = event.get("type")
-            if kind in {"response.output_text.delta", "response.refusal.delta"} and event.get("delta"):
-                answered = True
-                yield TextDelta(str(event["delta"]))
-            elif kind == "response.output_item.done":
-                item = event.get("item")
-                if isinstance(item, dict) and item.get("type") == "function_call" and item.get("name") == MEAL_TOOL:
-                    try:
-                        yield MealProposal(parse_estimate(json.loads(str(item.get("arguments")))))
-                    except (json.JSONDecodeError, TypeError, StructuredOutputMalformedError):
-                        # The sentence is still useful without the save card.
-                        if not answered:
-                            answered = True
-                            yield TextDelta(UNCLEAR_MEAL)
-            elif kind == "response.completed":
-                return
-            elif kind in {"response.incomplete", "response.failed", "error"}:
-                raise ChatInterruptedError(str(kind))
-        # Text without a final event may be cut off, so never treat it as complete.
-        raise ChatInterruptedError("stream_ended_early")
+        try:
+            with self._connect(self._api_key, STREAM_SECONDS) as client, client.beta.messages.stream(**request, timeout=Timeout(IDLE_SECONDS, connect=5)) as stream:
+                for event in stream:
+                    if event.type == "text" and event.text:
+                        answered = True
+                        yield TextDelta(event.text)
+                message = stream.get_final_message()
+        except AnthropicError as exc:
+            raise provider_error(exc) from exc
+        if message.stop_reason == "refusal" and not answered:
+            yield TextDelta(REFUSED)
+        elif message.stop_reason == "tool_use":
+            proposed = next((block.input for block in message.content if block.type == "tool_use" and block.name == MEAL_TOOL), None)
+            try:
+                yield MealProposal(parse_estimate(proposed))
+            except StructuredOutputMalformedError:
+                # The sentence is still useful without the save card.
+                if not answered:
+                    yield TextDelta(UNCLEAR_MEAL)
+        elif message.stop_reason != "end_turn":
+            # The answer or a half-written meal may be cut off, so never treat it as complete.
+            raise ChatInterruptedError(f"claude_stopped_{message.stop_reason}")
 
     def estimate_meal(self, *, text: str, meal_type: str, safety_id: str) -> tuple[MealEstimate | None, str | None]:
-        payload: dict[str, object] = {
-            "model": self._estimate_model,
-            "store": False,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-            "safety_identifier": safety_id,
-            "instructions": ESTIMATE_INSTRUCTIONS,
-            "input": [{"role": "user", "content": json.dumps({"meal_type": meal_type, "description": text}, ensure_ascii=False)}],
-            "text": {"format": {
-                "type": "json_schema", "name": "meal_estimate", "strict": True,
-                "schema": _strict_object({
-                    "is_food": {"type": "boolean"}, **_meal_fields(), "question": {"type": ["string", "null"]},
-                }),
-            }},
-        }
+        with self._connect(self._api_key, ESTIMATE_SECONDS) as client:
+            raw = ask_json(
+                client, model=self._model, deadline=time.monotonic() + ESTIMATE_SECONDS, system=ESTIMATE_INSTRUCTIONS,
+                content=json.dumps({"meal_type": meal_type, "description": text}, ensure_ascii=False),
+                schema=_strict_object({"is_food": {"type": "boolean"}, **_meal_fields(), "question": {"type": ["string", "null"]}}),
+                effort="low", max_tokens=MAX_OUTPUT_TOKENS, user_id=safety_id,
+            )
         try:
-            data = json.loads(self._responses_call(payload, self._api_key))
+            data = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise StructuredOutputMalformedError("meal_estimate_malformed") from exc
         if not isinstance(data, dict):
@@ -220,63 +199,6 @@ class OpenAIChatProvider:
         if isinstance(calories, (int, float)) and calories > MAX_MEAL_KCAL:
             return None, UNCLEAR_MEAL
         return parse_estimate(data, meal_type=meal_type), None
-
-
-def open_openai_stream(payload: dict[str, object], api_key: str) -> Iterator[bytes]:
-    deadline = time.monotonic() + STREAM_SECONDS
-    connection = HTTPSConnection("api.openai.com", timeout=IDLE_SECONDS)
-    response = None
-    try:
-        connection.connect()
-        sock = connection.sock
-        connection.request(
-            "POST", "/v1/responses", body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "text/event-stream"},
-        )
-        response = connection.getresponse()
-        if response.status in {401, 403}:
-            raise AnalysisProviderConfigurationError("openai_api_key_rejected")
-        if response.status != 200:
-            raise AnalysisProviderUnavailableError(f"openai_http_{response.status}")
-        while True:
-            # Checked before every read, so a model that goes silent cannot outlive the hosting function.
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ChatInterruptedError("chat_time_limit")
-            sock.settimeout(min(IDLE_SECONDS, remaining))
-            line = response.readline()
-            if not line:
-                return
-            yield line
-    except (OSError, HTTPException) as exc:
-        raise AnalysisProviderUnavailableError("openai_transport_failed") from exc
-    finally:
-        if response is not None:
-            response.close()
-        connection.close()
-
-
-def read_events(lines: Iterable[bytes]) -> Iterator[dict[str, object]]:
-    data: list[str] = []
-    for raw in lines:
-        line = raw.decode("utf-8").rstrip("\r\n")
-        if line.startswith("data:"):
-            data.append(line[5:].lstrip())
-        elif not line and data:
-            event = _parse_event("\n".join(data))
-            data = []
-            if event is not None:
-                yield event
-    if data and (event := _parse_event("\n".join(data))) is not None:
-        yield event
-
-
-def _parse_event(value: str) -> dict[str, object] | None:
-    try:
-        event = json.loads(value)
-    except json.JSONDecodeError:
-        return None
-    return event if isinstance(event, dict) else None
 
 
 class MockChatProvider:
@@ -311,15 +233,7 @@ def get_chat_provider(environ: Mapping[str, str] | None = None) -> ChatProvider:
     name = env.get("AI_PROVIDER", "mock").lower()
     if name == "mock":
         return MockChatProvider()
-    if name != "openai":
+    if name != "anthropic":
         raise AnalysisProviderConfigurationError("ai_provider_unknown")
-    api_key = env.get("AI_PROVIDER_API_KEY")
-    if not api_key:
-        raise AnalysisProviderConfigurationError("openai_api_key_missing")
-    text_model = env.get("AI_MODEL_TEXT") or env.get("AI_MODEL_VISION") or "gpt-5.4-mini"
-    model = env.get("AI_MODEL_CHAT") or text_model
-    if model.startswith("sk-") or text_model.startswith("sk-"):
-        raise AnalysisProviderConfigurationError("openai_model_invalid")
-    return OpenAIChatProvider(
-        api_key=api_key, model=model, estimate_model=text_model, reasoning_effort=env.get("AI_CHAT_REASONING_EFFORT") or None,
-    )
+    api_key, model = claude_settings(env)
+    return ClaudeChatProvider(api_key=api_key, model=model)

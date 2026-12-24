@@ -11,9 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.chat_schemas import (
-    AI_TEXT_POLICY_VERSION,
-    AiTextConsent,
-    AiTextConsentRequest,
+    AiConsentRequest,
     ChatMessage,
     ChatMessageRequest,
     ChatStateResponse,
@@ -22,7 +20,8 @@ from app.chat_schemas import (
     MealEstimateResponse,
 )
 from app.coach_schemas import CoachProfile
-from app.services.analysis_provider import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError
+from app.services.ai_consent import ai_allowed, require_ai_consent, save_ai_consent
+from app.services.ai_errors import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError
 from app.services.analysis_quota import day_start_utc_iso
 from app.services.chat_provider import ChatInterruptedError, ChatProvider, MealProposal, TextDelta, Turn
 from app.services.coach import dashboard_today, meal_facts
@@ -35,7 +34,6 @@ from app.services.training import current_plan, training_stats, workout_history
 logger = logging.getLogger(__name__)
 
 MESSAGE_KIND = "chat_message"
-CONSENT_KIND = "ai_text_consent"
 CHAT_USAGE_KIND = "chat_usage"
 ESTIMATE_USAGE_KIND = "meal_estimate_usage"
 VISIBLE_MESSAGES = 60
@@ -54,10 +52,6 @@ CRISIS_REPLY = (
     "자살예방 상담전화 109는 24시간 무료예요. 당장 위험하다면 119나 112에 전화해 주세요. 가까운 사람에게도 지금 상태를 꼭 알려 주세요."
 )
 PROPOSAL_FALLBACK = "아래 내용이 맞는지 확인해 주세요. 저장 전에 고칠 수 있어요."
-
-
-class AiConsentRequiredError(RuntimeError):
-    pass
 
 
 class AnswerInProgressError(RuntimeError):
@@ -85,20 +79,9 @@ def estimate_daily_limit() -> int:
     return _limit("AI_TEXT_MEAL_DAILY_LIMIT", 20)
 
 
-def has_ai_text_consent(profile_id: str, repository: CoachRepository) -> bool:
-    saved = repository.get_record(profile_id, CONSENT_KIND, f"{CONSENT_KIND}-{profile_id}", AiTextConsent)
-    return saved is not None and saved.accepted and saved.policy_version == AI_TEXT_POLICY_VERSION
-
-
 @one_connection
-def set_ai_text_consent(profile_id: str, payload: AiTextConsentRequest, *, repository: CoachRepository) -> ChatStateResponse:
-    require_profile(profile_id, repository)
-    if payload.accepted and payload.policy_version != AI_TEXT_POLICY_VERSION:
-        raise AiConsentRequiredError("ai_text_policy_changed")
-    repository.replace_record(CONSENT_KIND, AiTextConsent(
-        id=f"{CONSENT_KIND}-{profile_id}", profile_id=profile_id, accepted=payload.accepted,
-        policy_version=payload.policy_version, decided_at=now_iso(), created_at=now_iso(),
-    ))
+def set_ai_consent(profile_id: str, payload: AiConsentRequest, *, repository: CoachRepository) -> ChatStateResponse:
+    save_ai_consent(profile_id, payload, repository)
     return chat_state(profile_id, repository=repository)
 
 
@@ -109,8 +92,7 @@ def chat_state(profile_id: str, *, repository: CoachRepository) -> ChatStateResp
     proposed = {message.id for message in messages if message.proposal}
     saved = {meal.chat_reply_id for meal in list_direct_meals(profile_id, repository)} if proposed else set()
     return ChatStateResponse(
-        consented=has_ai_text_consent(profile_id, repository),
-        policy_version=AI_TEXT_POLICY_VERSION,
+        consented=ai_allowed(profile_id, repository),
         daily_limit=chat_daily_limit(),
         used_today=_used_today(profile, CHAT_USAGE_KIND, repository),
         messages=messages,
@@ -160,8 +142,7 @@ def prepare_chat(
 ) -> Iterator[str]:
     """Checks and reads everything first, so failures are normal HTTP errors rather than broken streams."""
     profile = require_profile(profile_id, repository)
-    if not has_ai_text_consent(profile_id, repository):
-        raise AiConsentRequiredError("ai_text_consent_required")
+    require_ai_consent(profile_id, repository)
     message_id = f"chat-{uuid5(NAMESPACE_URL, f'{profile_id}:{payload.client_message_id}')}"
     reply_id = f"{message_id}-reply"
     question = repository.get_record(profile_id, MESSAGE_KIND, message_id, ChatMessage)
@@ -323,8 +304,7 @@ def chat_context(profile: CoachProfile, *, repository: CoachRepository, meal_rep
 
 def estimate_meal(profile_id: str, payload: MealEstimateRequest, *, repository: CoachRepository, provider: ChatProvider) -> MealEstimateResponse:
     profile = require_profile(profile_id, repository)
-    if not has_ai_text_consent(profile_id, repository):
-        raise AiConsentRequiredError("ai_text_consent_required")
+    require_ai_consent(profile_id, repository)
     limit = estimate_daily_limit()
     usage, used = _spend(profile, ESTIMATE_USAGE_KIND, limit, repository)
     try:

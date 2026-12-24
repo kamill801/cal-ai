@@ -4,14 +4,14 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type NativeScrollEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiClientError, getApiBaseUrl, type CalAiApiClient } from "../api";
-import { AiTextConsent } from "../components/AiTextConsent";
+import { AiConsent } from "../components/AiConsent";
 import { BottomSheet } from "../components/BottomSheet";
 import { confirmAction, Notice, OutlineButton, PrimaryButton, ui, uiColors } from "../components/ui";
 import { applyChatEvent, askQuestion, chatSuggestions, closeReply, type ChatEntry } from "../flow/chat";
 import { localDate, mealTypeOptions, newRequestKey } from "../flow/diary";
 import { colors, freshGreen } from "../theme";
 
-export function ChatPanel({ api, profileId, today, visible, topInset, onMealSaved, onEditMeal }: {
+export function ChatPanel({ api, profileId, today, visible, topInset, aiConsented, onAiConsent, onMealSaved, onEditMeal }: {
   readonly api: CalAiApiClient;
   readonly profileId: string;
   readonly today: string;
@@ -19,6 +19,8 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
   readonly visible: boolean;
   /** Height above this panel, used to lift the input exactly to the keyboard. */
   readonly topInset: number;
+  readonly aiConsented: boolean;
+  readonly onAiConsent: (accepted: boolean) => Promise<void>;
   readonly onMealSaved: () => void;
   readonly onEditMeal: (estimate: MealEstimate, chatReplyId: string) => void;
 }) {
@@ -57,8 +59,8 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
   }, [profileId]);
 
   useEffect(() => {
-    if (visible && !chat) void load();
-  }, [visible, chat, load]);
+    if (visible && aiConsented && !chat) void load();
+  }, [visible, aiConsented, chat, load]);
 
   useEffect(() => {
     // A proposal can be saved from the edit form, or its meal deleted, while another screen is open.
@@ -75,12 +77,13 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
     setSavedReplies(state.savedReplyIds);
   }
 
-  async function change(action: () => Promise<ChatState>): Promise<void> {
+  async function change(action: () => Promise<ChatState | void>): Promise<void> {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      show(await action());
+      const state = await action();
+      if (state) show(state);
       setSettingsOpen(false);
     } catch (reason) {
       setError(message(reason, "요청을 처리하지 못했어요. 다시 시도해 주세요."));
@@ -115,8 +118,8 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
     } catch (reason) {
       setEntries((current) => closeReply(current, key));
       setError(message(reason, "답변을 가져오지 못했어요. 다시 시도해 주세요."));
-      // The consent text changed or was withdrawn on another device: read the current state again and keep the question.
-      if (reason instanceof ApiClientError && reason.status === 403) {
+      // AI was turned off on another device. The app shows the notice again, so keep the question for afterwards.
+      if (reason instanceof ApiClientError && reason.code === "ai_consent_required") {
         setInput((current) => current || text);
         setChat(undefined);
       }
@@ -145,11 +148,11 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
     atBottom.current = (targetContentOffset ?? contentOffset).y + layoutMeasurement.height >= contentSize.height - 60;
   }
 
+  if (!aiConsented) {
+    return <ScrollView contentContainerStyle={styles.consent}><AiConsent onAccept={() => onAiConsent(true)} /></ScrollView>;
+  }
   if (!chat) {
     return <View style={styles.center}>{error ? <Notice tone="error" text={error} onRetry={() => void load()} /> : <ActivityIndicator color={freshGreen.indicator} />}</View>;
-  }
-  if (!chat.consented) {
-    return <ScrollView contentContainerStyle={styles.consent}><AiTextConsent busy={busy} error={error} onAccept={() => void change(() => api.setChatConsent(profileId, true, chat.policyVersion))} /></ScrollView>;
   }
 
   const left = Math.max(0, chat.dailyLimit - chat.usedToday);
@@ -174,7 +177,7 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
       </ScrollView>
       {left <= 5 ? <Text style={[ui.caption, styles.left]}>{left ? `오늘 ${left}번 더 물어볼 수 있어요.` : "오늘 대화를 모두 썼어요. 내일 다시 이어서 이야기해요."}</Text> : null}
       <View style={styles.composer}>
-        <TouchableOpacity style={styles.settings} onPress={() => setSettingsOpen(true)} accessibilityRole="button" accessibilityLabel="AI 대화 설정"><Settings2 size={20} color={uiColors.muted} /></TouchableOpacity>
+        <TouchableOpacity style={styles.settings} onPress={() => setSettingsOpen(true)} accessibilityRole="button" accessibilityLabel="AI 설정"><Settings2 size={20} color={uiColors.muted} /></TouchableOpacity>
         <TextInput style={styles.input} value={input} onChangeText={setInput} multiline maxLength={1000} placeholder="식단이나 운동을 물어보세요" placeholderTextColor={colors.muted} accessibilityLabel="AI에게 보낼 내용" />
         {streaming ? (
           <TouchableOpacity style={styles.send} onPress={() => stop.current?.abort()} accessibilityRole="button" accessibilityLabel="답변 멈추기"><Square size={15} color={freshGreen.onFill} fill={freshGreen.onFill} /></TouchableOpacity>
@@ -182,11 +185,11 @@ export function ChatPanel({ api, profileId, today, visible, topInset, onMealSave
           <TouchableOpacity style={[styles.send, (!input.trim() || !left) && ui.disabled]} disabled={!input.trim() || !left} onPress={() => void send(input)} accessibilityRole="button" accessibilityLabel="보내기" accessibilityState={{ disabled: !input.trim() || !left }}><ArrowUp size={20} color={freshGreen.onFill} strokeWidth={2.6} /></TouchableOpacity>
         )}
       </View>
-      <BottomSheet visible={visible && settingsOpen} title="AI 대화 설정" onClose={() => setSettingsOpen(false)}>
+      <BottomSheet visible={visible && settingsOpen} title="AI 설정" onClose={() => setSettingsOpen(false)}>
         <Text style={ui.body}>오늘 {chat.dailyLimit}번 중 {chat.usedToday}번 물어봤어요. 대화는 내 기록과 함께 보관하고, 언제든 지울 수 있어요.</Text>
         {error ? <Notice tone="error" text={error} /> : null}
         <OutlineButton label="대화 내용 모두 지우기" disabled={busy || streaming || !entries.length} onPress={() => confirmAction("대화를 모두 지울까요?", "지운 대화는 되돌릴 수 없어요. 저장한 식사 기록은 그대로 남아요.", "지우기", () => void change(() => api.clearChat(profileId)))} />
-        <OutlineButton label="AI에 기록 보내기 동의 취소" disabled={busy || streaming} onPress={() => confirmAction("동의를 취소할까요?", "AI 대화와 글로 계산을 쓸 수 없게 돼요. 다른 기능은 그대로 쓸 수 있어요.", "동의 취소", () => void change(() => api.setChatConsent(profileId, false, chat.policyVersion)))} />
+        <OutlineButton label="AI 기능 끄기" disabled={busy || streaming} onPress={() => confirmAction("AI 기능을 끌까요?", "사진 분석, AI 대화, 글로 계산을 쓸 수 없게 돼요. 다른 기능은 그대로 쓸 수 있고, 다시 쓰려면 안내에 한 번 더 동의하면 돼요.", "끄기", () => void change(() => onAiConsent(false)))} />
         <OutlineButton muted label="문제 있는 답변 알리기" onPress={() => void Linking.openURL(`${getApiBaseUrl()}/support`).catch(() => setError("문의 페이지를 열지 못했어요."))} />
       </BottomSheet>
     </KeyboardAvoidingView>

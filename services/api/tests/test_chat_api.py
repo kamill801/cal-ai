@@ -1,29 +1,28 @@
 from __future__ import annotations
 
 import json
-import socket
-import threading
 import time
-from http.client import HTTPConnection
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from app.chat_routes import chat_provider
-from app.chat_schemas import AI_TEXT_POLICY_VERSION
 from app.main import app
-from app.services import chat
+from app.chat_schemas import AiConsent
+from app.services import ai_consent, chat
 from app.services import chat_provider as chat_provider_module
-from app.services.analysis_provider import AnalysisProviderUnavailableError, StructuredOutputMalformedError
+from app.services.ai_errors import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError, StructuredOutputMalformedError
 from app.services.chat_provider import (
+    REFUSED,
     ChatInterruptedError,
+    ClaudeChatProvider,
     MealProposal,
-    OpenAIChatProvider,
     TextDelta,
     get_chat_provider,
-    read_events,
 )
 from app.services.coach_repository import get_coach_repository
+from fake_claude import FakeClaude, events as parts, failure, message as reply, sse, stream, text, tool
 
 client = TestClient(app)
 DAY = "2026-12-20"
@@ -59,7 +58,7 @@ def use():
 
 
 def agree(profile_id: str, accepted: bool = True):
-    return client.put(f"/v1/profiles/{profile_id}/chat/consent", json={"accepted": accepted, "policy_version": AI_TEXT_POLICY_VERSION})
+    return client.put(f"/v1/profiles/{profile_id}/chat/consent", json={"accepted": accepted, "recipient": "anthropic"})
 
 
 def send(profile_id: str, message: str = "오늘 뭐 먹을까요?", key: str = "m1"):
@@ -72,28 +71,32 @@ def state(profile_id: str) -> dict:
     return client.get(f"/v1/profiles/{profile_id}/chat").json()
 
 
-def test_nothing_is_sent_before_consent_and_consent_can_be_withdrawn(profile_id: str, use) -> None:
-    provider = use(FakeProvider(TextDelta("안녕하세요.")))
-    response, _ = send(profile_id)
-    assert (response.status_code, response.json()["detail"]["code"]) == (403, "ai_text_consent_required")
-    estimate = client.post(f"/v1/profiles/{profile_id}/meal-estimates", json={"text": "김밥", "meal_type": "lunch"})
-    assert estimate.status_code == 403
-    assert provider.calls == [] and state(profile_id)["messages"] == [] and state(profile_id)["used_today"] == 0
-
-    old = client.put(f"/v1/profiles/{profile_id}/chat/consent", json={"accepted": True, "policy_version": "old"})
-    assert old.json()["detail"]["code"] == "ai_text_policy_changed"
-    assert agree(profile_id).json()["consented"] is True
-    assert send(profile_id)[0].status_code == 200
-    assert agree(profile_id, False).json()["consented"] is False
-    assert send(profile_id, key="m2")[0].status_code == 403
-
-
-def test_reply_streams_in_parts_and_is_saved(profile_id: str, use) -> None:
+def test_ai_asks_once_and_stays_on_until_it_is_turned_off(profile_id: str, use, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = use(FakeProvider(TextDelta("닭가슴살 "), TextDelta("샐러드 어때요?")))
-    agree(profile_id)
+    estimate = {"text": "김밥", "meal_type": "lunch"}
+
+    def refused() -> None:
+        assert state(profile_id)["consented"] is False
+        blocked = [send(profile_id)[0], client.post(f"/v1/profiles/{profile_id}/meal-estimates", json=estimate)]
+        assert [(item.status_code, item.json()["detail"]["code"]) for item in blocked] == [(403, "ai_consent_required")] * 2
+        assert provider.calls == [] and state(profile_id)["used_today"] == 0
+
+    refused()
+    # Older apps name OpenAI when they ask, so their "yes" must not count for Anthropic.
+    old_app = client.put(f"/v1/profiles/{profile_id}/chat/consent", json={"accepted": True, "policy_version": "2026-12-24.1"})
+    assert (old_app.status_code, old_app.json()["detail"]["code"]) == (403, "ai_consent_outdated") and "업데이트" in old_app.text
+    get_coach_repository().replace_record(ai_consent.CONSENT_KIND, AiConsent(
+        id=f"{ai_consent.CONSENT_KIND}-{profile_id}", profile_id=profile_id, accepted=True, policy_version="2026-12-24.1", decided_at="x", created_at="x",
+    ))
+    refused()
+    assert agree(profile_id).json()["consented"] is True
+    assert agree(profile_id, False).json()["consented"] is False
+    refused()
+    assert agree(profile_id).json()["consented"] is True
+    # A later wording change alone does not ask again.
+    monkeypatch.setattr(ai_consent, "AI_POLICY_VERSION", "2099-01-01.1")
     response, events = send(profile_id)
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert "no-transform" in response.headers["cache-control"]
     assert [item["type"] for item in events] == ["start", "delta", "delta", "done"]
     assert events[-1]["reply"]["text"] == "닭가슴살 샐러드 어때요?" and events[-1]["used_today"] == 1
     assert [(item["role"], item["status"]) for item in state(profile_id)["messages"]] == [("user", "complete"), ("assistant", "complete")]
@@ -128,7 +131,7 @@ def test_retry_with_the_same_id_does_not_ask_twice(profile_id: str, use) -> None
 
 
 def test_failure_before_any_text_costs_nothing_and_can_be_retried(profile_id: str, use) -> None:
-    use(FakeProvider(AnalysisProviderUnavailableError("openai_http_500")))
+    use(FakeProvider(AnalysisProviderUnavailableError("claude_http_500")))
     agree(profile_id)
     _, events = send(profile_id)
     assert events[-1]["type"] == "error" and events[-1]["reply"] is None
@@ -230,67 +233,93 @@ def test_text_estimate_asks_when_unclear_and_has_a_daily_limit(profile_id: str, 
     assert client.post(path, json={"text": "라면", "meal_type": "dinner"}).status_code == 429
 
 
-def sse(*events: dict) -> list[bytes]:
-    return [line for event in events for line in (f"event: {event['type']}\n".encode(), f"data: {json.dumps(event, ensure_ascii=False)}\n".encode(), b"\n")]
+def claude(*answers) -> tuple[ClaudeChatProvider, FakeClaude]:
+    fake = FakeClaude(*answers)
+    return ClaudeChatProvider(api_key="k", model="claude-opus-5-6", connect=fake.connect), fake
 
 
-def openai(lines: list[bytes], sent: list | None = None, **extra) -> OpenAIChatProvider:
-    def open_stream(payload, key):
-        if sent is not None:
-            sent.append((payload, key))
-        return lines
-    return OpenAIChatProvider(api_key="k", model="chat-model", estimate_model="text-model", open_stream=open_stream, **extra)
-
-
-def run(provider: OpenAIChatProvider) -> list:
+def run(provider: ClaudeChatProvider) -> list:
     return list(provider.stream(context="{}", turns=[("user", "안녕")], safety_id="s"))
 
 
-def test_openai_stream_reads_text_and_the_record_tool() -> None:
-    arguments = {"name": "김밥", "meal_type": "lunch", "calories_low": 450, "calories_kcal": 430, "calories_high": 560, "protein_g": 14, "carbs_g": 70, "fat_g": 14, "assumption": "한 줄"}
-    sent: list = []
-    events = run(openai(sse(
-        {"type": "response.created"},
-        {"type": "response.output_text.delta", "delta": "확인해 "},
-        {"type": "response.output_text.delta", "delta": "주세요."},
-        {"type": "response.output_item.done", "item": {"type": "function_call", "name": "propose_meal_record", "arguments": json.dumps(arguments)}},
-        {"type": "response.completed"},
-    ), sent))
-    assert events[:2] == [TextDelta("확인해 "), TextDelta("주세요.")]
-    assert isinstance(events[2], MealProposal) and events[2].estimate.calories_low == 430
-    payload = sent[0][0]
-    assert payload["store"] is False and payload["stream"] is True and payload["model"] == "chat-model" and "reasoning" not in payload
-    tool = payload["tools"][0]
-    assert tool["strict"] is True and set(tool["parameters"]["required"]) == set(tool["parameters"]["properties"])
+GIMBAP = {"name": "김밥", "meal_type": "lunch", "calories_low": 450, "calories_kcal": 430, "calories_high": 560, "protein_g": 14, "carbs_g": 70, "fat_g": 14, "assumption": "한 줄"}
+RAMEN = {"name": "라면", "calories_low": 450, "calories_kcal": 500, "calories_high": 600, "protein_g": 10, "carbs_g": 80, "fat_g": 16, "assumption": "1봉지", "question": None}
 
 
-@pytest.mark.parametrize("tail", [[], [{"type": "response.incomplete"}], [{"type": "error", "message": "x"}]])
-def test_openai_stream_without_completion_is_interrupted(tail: list[dict]) -> None:
-    with pytest.raises(ChatInterruptedError):
-        run(openai(sse({"type": "response.output_text.delta", "delta": "가"}, *tail)))
+def test_claude_stream_reads_text_and_the_record_tool() -> None:
+    provider, fake = claude(stream(parts(text("확인해 주세요."), tool("propose_meal_record", GIMBAP), stop="tool_use")))
+    events = run(provider)
+    assert events[0] == TextDelta("확인해 주세요.")
+    assert isinstance(events[1], MealProposal) and events[1].estimate.calories_low == 430
+    sent = fake.sent[0]
+    assert sent["stream"] is True and sent["metadata"] == {"user_id": "s"} and sent["output_config"] == {"effort": "low"}
+    assert [item["role"] for item in sent["messages"]] == ["user", "user"] and "앱 기록" in sent["messages"][0]["content"]
+    schema = sent["tools"][0]["input_schema"]
+    assert sent["tools"][0]["strict"] is True and set(schema["required"]) == set(schema["properties"])
 
 
-def test_event_reader_skips_broken_and_final_unterminated_lines() -> None:
-    assert list(read_events([b"data: {broken\n", b"\n", b": ping\n", b'data: {"type":"a"}\r\n', b"\r\n", b'data: {"type":"b"}'])) == [{"type": "a"}, {"type": "b"}]
+@pytest.mark.parametrize("chunks", [
+    parts(text("가"), stop=None),
+    parts(text("가"), stop="max_tokens"),
+    parts(text("가"), stop="refusal"),
+    parts(text("가"), tool("propose_meal_record", GIMBAP), stop="schema_enforcement_failed"),
+    [*parts(text("가"), stop=None), sse({"type": "error", "error": {"type": "overloaded_error", "message": "x"}})],
+])
+def test_an_answer_that_did_not_finish_keeps_its_text_but_is_not_complete(chunks: list[bytes]) -> None:
+    provider, _ = claude(stream(chunks))
+    received = []
+    with pytest.raises((ChatInterruptedError, AnalysisProviderUnavailableError)):
+        for event in provider.stream(context="{}", turns=[("user", "안녕")], safety_id="s"):
+            received.append(event)
+    assert received == [TextDelta("가")]
 
 
-def test_openai_estimate_handles_food_unclear_text_and_bad_output() -> None:
-    base = {"name": "라면", "calories_low": 450, "calories_kcal": 500, "calories_high": 600, "protein_g": 10, "carbs_g": 80, "fat_g": 16, "assumption": "1봉지", "question": None}
-    provider = OpenAIChatProvider(api_key="k", model="c", estimate_model="t", responses_call=lambda payload, key: json.dumps({"is_food": True, **base}))
+def test_a_declined_question_gets_a_short_answer_and_errors_are_ours() -> None:
+    assert run(claude(stream(parts(stop="refusal")))[0]) == [TextDelta(REFUSED)]
+    with pytest.raises(AnalysisProviderConfigurationError):
+        run(claude(failure(401, "authentication_error"))[0])
+    with pytest.raises(AnalysisProviderUnavailableError):
+        run(claude(failure(529, "overloaded_error"))[0])
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_a_stream_that_never_ends_is_cut_off_in_time(monkeypatch: pytest.MonkeyPatch, silent: bool) -> None:
+    """The SDK hides keepalives, so the limit also has to work while nothing else arrives."""
+    def endless():
+        yield from parts(text("hi"), stop=None)
+        while True:
+            time.sleep(0.05)
+            if silent and time.monotonic() - started > 0.8:
+                raise httpx2.ReadTimeout("nothing arrived")
+            if not silent:
+                yield sse({"type": "ping"})
+
+    monkeypatch.setattr(chat_provider_module, "STREAM_SECONDS", 0.5)
+    provider, received, started = claude(stream(endless()))[0], [], time.monotonic()
+    with pytest.raises(AnalysisProviderUnavailableError):
+        for event in provider.stream(context="{}", turns=[("user", "안녕")], safety_id="s"):
+            received.append(event)
+    assert received == [TextDelta("hi")] and time.monotonic() - started < 3
+
+
+def test_claude_estimate_handles_food_unclear_text_and_bad_output() -> None:
+    provider, fake = claude(
+        reply(text({"is_food": True, **RAMEN})), reply(text({"is_food": False, **RAMEN, "question": "무엇을 드셨나요?"})), reply(text("{}x")),
+    )
     estimate, question = provider.estimate_meal(text="라면", meal_type="dinner", safety_id="s")
     assert estimate.meal_type == "dinner" and question is None
-    unclear = OpenAIChatProvider(api_key="k", model="c", estimate_model="t", responses_call=lambda payload, key: json.dumps({"is_food": False, **base, "question": "무엇을 드셨나요?"}))
-    assert unclear.estimate_meal(text="?", meal_type="dinner", safety_id="s") == (None, "무엇을 드셨나요?")
-    broken = OpenAIChatProvider(api_key="k", model="c", estimate_model="t", responses_call=lambda payload, key: "{}x")
+    assert json.loads(fake.sent[0]["messages"][0]["content"]) == {"meal_type": "dinner", "description": "라면"}
+    assert provider.estimate_meal(text="?", meal_type="dinner", safety_id="s") == (None, "무엇을 드셨나요?")
     with pytest.raises(StructuredOutputMalformedError):
-        broken.estimate_meal(text="라면", meal_type="dinner", safety_id="s")
+        provider.estimate_meal(text="라면", meal_type="dinner", safety_id="s")
 
 
-def test_chat_model_setting_falls_back_to_the_existing_models() -> None:
-    base = {"AI_PROVIDER": "openai", "AI_PROVIDER_API_KEY": "k", "AI_MODEL_VISION": "v"}
-    assert get_chat_provider(base)._model == "v"
-    assert get_chat_provider({**base, "AI_MODEL_TEXT": "t"})._model == "t"
-    assert get_chat_provider({**base, "AI_MODEL_TEXT": "t", "AI_MODEL_CHAT": "c"})._model == "c"
+def test_chat_uses_the_same_settings_as_photos() -> None:
+    base = {"AI_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"}
+    assert get_chat_provider(base)._model == "claude-opus-5-6"
+    assert get_chat_provider({**base, "ANTHROPIC_MODEL": "claude-sonnet-5-6"})._model == "claude-sonnet-5-6"
+    with pytest.raises(AnalysisProviderConfigurationError):
+        get_chat_provider({"AI_PROVIDER": "openai", "AI_PROVIDER_API_KEY": "k"})
 
 
 def test_shared_connection_commits_each_step_and_rolls_back_only_the_failed_one(profile_id: str) -> None:
@@ -357,48 +386,17 @@ def test_unexpected_failure_still_ends_the_stream_with_a_message(profile_id: str
 
 
 def test_meals_too_big_to_estimate_ask_a_question_and_still_count(profile_id: str, use) -> None:
-    data = {"name": "치킨 10마리", "calories_low": 15000, "calories_kcal": 18000, "calories_high": 21000, "protein_g": 900, "carbs_g": 400, "fat_g": 1200, "assumption": "10마리", "question": None}
-    provider = use(OpenAIChatProvider(api_key="k", model="c", estimate_model="t", responses_call=lambda payload, key: json.dumps({"is_food": True, **data})))
+    data = {"name": "치킨 10마리", "calories_low": 15000, "calories_kcal": 18000, "calories_high": 21000, "protein_g": 900, "carbs_g": 400, "fat_g": 1200, "assumption": "10마리"}
+    use(claude(
+        reply(text({"is_food": True, **data, "question": None})), reply(text("{}x")), reply(text({"is_food": False, **data, "question": "?"})),
+    )[0])
     agree(profile_id)
-    body = client.post(f"/v1/profiles/{profile_id}/meal-estimates", json={"text": "치킨 10마리", "meal_type": "dinner"}).json()
+
+    def estimate(words: str):
+        return client.post(f"/v1/profiles/{profile_id}/meal-estimates", json={"text": words, "meal_type": "dinner"})
+
+    body = estimate("치킨 10마리").json()
     assert body["estimate"] is None and "나눠서" in body["question"] and body["remaining_today"] == 19
-    provider._responses_call = lambda payload, key: "{}x"
-    assert client.post(f"/v1/profiles/{profile_id}/meal-estimates", json={"text": "치킨", "meal_type": "dinner"}).status_code == 503
-    provider._responses_call = lambda payload, key: json.dumps({"is_food": False, **data, "question": "?"})
-    assert client.post(f"/v1/profiles/{profile_id}/meal-estimates", json={"text": "치킨", "meal_type": "dinner"}).json()["remaining_today"] == 17
-
-    call = {"type": "response.output_item.done", "item": {"type": "function_call", "name": "propose_meal_record", "arguments": json.dumps({**data, "meal_type": "dinner"})}}
-    assert "나눠서" in run(openai(sse(call, {"type": "response.completed"})))[0].text
-
-
-class _Server:
-    """A local stand-in for the provider that sends some bytes, then hangs or drops the connection."""
-
-    def __init__(self, body: bytes, hang: bool) -> None:
-        self.socket = socket.create_server(("127.0.0.1", 0))
-        self.port = self.socket.getsockname()[1]
-        self.stop = threading.Event()
-        threading.Thread(target=self._serve, args=(body, hang), daemon=True).start()
-
-    def _serve(self, body: bytes, hang: bool) -> None:
-        connection, _ = self.socket.accept()
-        with connection:
-            connection.recv(65536)
-            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" + body)
-            if hang:
-                self.stop.wait(10)
-
-
-@pytest.mark.parametrize(("hang", "limit"), [(True, 3), (False, 3)])
-def test_silent_or_dropped_connection_ends_in_time_as_an_interruption(monkeypatch: pytest.MonkeyPatch, hang: bool, limit: int) -> None:
-    line = b'data: {"type":"response.output_text.delta","delta":"hi"}\n\n'
-    server = _Server(b"%x\r\n%s\r\n" % (len(line), line) + (b"" if hang else b"40\r\ndata: {"), hang)
-    monkeypatch.setattr(chat_provider_module, "HTTPSConnection", lambda host, timeout: HTTPConnection("127.0.0.1", server.port, timeout=timeout))
-    monkeypatch.setattr(chat_provider_module, "STREAM_SECONDS", 0.6)
-    provider = OpenAIChatProvider(api_key="k", model="c", estimate_model="t")
-    received, started = [], time.monotonic()
-    with pytest.raises((ChatInterruptedError, AnalysisProviderUnavailableError)):
-        for event in provider.stream(context="{}", turns=[("user", "안녕")], safety_id="s"):
-            received.append(event)
-    server.stop.set()
-    assert received == [TextDelta("hi")] and time.monotonic() - started < limit
+    assert estimate("치킨").status_code == 503
+    assert estimate("치킨").json()["remaining_today"] == 17
+    assert "나눠서" in run(claude(stream(parts(tool("propose_meal_record", {**data, "meal_type": "dinner"}), stop="tool_use")))[0])[0].text

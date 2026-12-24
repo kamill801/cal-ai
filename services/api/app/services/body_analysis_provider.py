@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+import time
 from typing import Protocol
 
 from pydantic import ValidationError
 
 from app.coach_schemas import BodyCheckInAnalysis
-from app.services.analysis_provider import (
-    AnalysisProviderConfigurationError,
-    StructuredOutputMalformedError,
-    call_openai_responses,
-)
+from app.services.ai_errors import AnalysisProviderConfigurationError, StructuredOutputMalformedError
+from app.services.claude import Connect, ask_json, claude_settings, create_client, photo_block
+
+BODY_ANALYSIS_SECONDS = 45
 
 FORBIDDEN_BODY_INFERENCE_TERMS = (
     "체지방",
@@ -74,67 +73,48 @@ class MockBodyAnalysisProvider:
         )
 
 
-class OpenAIBodyAnalysisProvider:
-    name = "openai"
+class ClaudeBodyAnalysisProvider:
+    name = "anthropic"
 
-    def __init__(self, *, api_key: str, vision_model: str | None, responses_call: Callable[[dict[str, object], str], str] | None = None) -> None:
+    def __init__(self, *, api_key: str, model: str, connect: Connect = create_client) -> None:
         self._api_key = api_key
-        self._vision_model = vision_model or "gpt-5.4-mini"
-        self._responses_call = responses_call or call_openai_responses
+        self._model = model
+        self._connect = connect
 
     @property
     def model_name(self) -> str:
-        return self._vision_model
+        return self._model
 
     def analyze(self, *, image_reference: str, view: str, has_previous: bool) -> BodyCheckInAnalysis:
-        payload = self.build_responses_payload(image_reference=image_reference, view=view, has_previous=has_previous)
+        deadline = time.monotonic() + BODY_ANALYSIS_SECONDS
+        comparison_context = "A prior check-in exists, but you cannot see it in this request." if has_previous else "This is the first check-in."
+        content = [photo_block(image_reference), {"type": "text", "text": f"Requested view: {view}. {comparison_context}"}]
         last_error: StructuredOutputMalformedError | None = None
-        for _ in range(2):
-            raw_output = self._responses_call(payload, self._api_key)
-            try:
-                parsed = BodyCheckInAnalysis.model_validate(json.loads(raw_output))
-                validate_safe_body_analysis(parsed)
-                return parsed.model_copy(update={"provider": "openai", "safety_note": BODY_ANALYSIS_SAFETY_NOTE})
-            except (json.JSONDecodeError, ValidationError, StructuredOutputMalformedError) as exc:
-                last_error = StructuredOutputMalformedError("body_analysis_output_malformed")
-                last_error.__cause__ = exc
+        with self._connect(self._api_key, BODY_ANALYSIS_SECONDS) as client:
+            for _ in range(2):
+                try:
+                    raw_output = ask_json(
+                        client, model=self._model, deadline=deadline, system=BODY_ANALYSIS_INSTRUCTIONS, content=content,
+                        schema=body_analysis_json_schema(), effort="low", max_tokens=6000,
+                    )
+                    parsed = BodyCheckInAnalysis.model_validate(json.loads(raw_output))
+                    validate_safe_body_analysis(parsed)
+                    return parsed.model_copy(update={"provider": "anthropic", "safety_note": BODY_ANALYSIS_SAFETY_NOTE})
+                except (json.JSONDecodeError, ValidationError, StructuredOutputMalformedError) as exc:
+                    last_error = StructuredOutputMalformedError("body_analysis_output_malformed")
+                    last_error.__cause__ = exc
         raise StructuredOutputMalformedError("body_analysis_output_malformed") from last_error
 
-    def build_responses_payload(self, *, image_reference: str, view: str, has_previous: bool) -> dict[str, object]:
-        comparison_context = "A prior check-in exists, but you cannot see it in this request." if has_previous else "This is the first check-in."
-        return {
-            "model": self._vision_model,
-            "store": False,
-            "max_output_tokens": 1200,
-            "input": [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "input_text",
-                            "text": (
-                                "Review this optional body progress photo for a Korean fitness coaching app. "
-                                "Only describe conservative, visible training-context observations and photo capture quality. "
-                                "Do not infer or estimate body-fat percentage, health conditions, diagnoses, pain causes, "
-                                "attractiveness, age, ethnicity, identity, or other sensitive traits. Do not shame or rank the body. "
-                                "Give at most three observations and three practical training focus suggestions. "
-                                "When evidence is weak, say so. Never claim comparison with a prior image because it is not supplied. "
-                                f"Requested view: {view}. {comparison_context} All user-facing text must be Korean."
-                            ),
-                        },
-                        {"type": "input_image", "image_url": image_reference, "detail": "high"},
-                    ],
-                }
-            ],
-            "text": {
-                "format": {
-                    "type": "json_schema",
-                    "name": "cal_ai_body_check_in",
-                    "strict": True,
-                    "schema": body_analysis_json_schema(),
-                }
-            },
-        }
+
+BODY_ANALYSIS_INSTRUCTIONS = (
+    "Review this optional body progress photo for a Korean fitness coaching app. "
+    "Only describe conservative, visible training-context observations and photo capture quality. "
+    "Do not infer or estimate body-fat percentage, health conditions, diagnoses, pain causes, "
+    "attractiveness, age, ethnicity, identity, or other sensitive traits. Do not shame or rank the body. "
+    "Give at most three observations and three practical training focus suggestions. "
+    "When evidence is weak, say so. Never claim comparison with a prior image because it is not supplied. "
+    "All user-facing text must be Korean."
+)
 
 
 def validate_safe_body_analysis(analysis: BodyCheckInAnalysis) -> None:
@@ -154,14 +134,9 @@ def get_body_analysis_provider(environ: dict[str, str] | None = None) -> BodyAna
     provider_name = env.get("BODY_AI_PROVIDER", "mock").strip().lower() or "mock"
     if provider_name == "mock":
         return MockBodyAnalysisProvider()
-    if provider_name == "openai":
-        api_key = env.get("AI_PROVIDER_API_KEY")
-        if not api_key:
-            raise AnalysisProviderConfigurationError("openai_api_key_missing")
-        model = env.get("AI_MODEL_VISION")
-        if model and model.startswith("sk-"):
-            raise AnalysisProviderConfigurationError("openai_model_invalid")
-        return OpenAIBodyAnalysisProvider(api_key=api_key, vision_model=model)
+    if provider_name == "anthropic":
+        api_key, model = claude_settings(env)
+        return ClaudeBodyAnalysisProvider(api_key=api_key, model=model)
     raise AnalysisProviderConfigurationError("body_ai_provider_unknown")
 
 
@@ -171,7 +146,7 @@ def body_analysis_json_schema() -> dict[str, object]:
         "additionalProperties": False,
         "required": ["provider", "confidence", "capture_quality", "observations", "training_focus", "comparison_note", "safety_note"],
         "properties": {
-            "provider": {"type": "string", "enum": ["openai"]},
+            "provider": {"type": "string", "enum": ["anthropic"]},
             "confidence": {"type": "string", "enum": ["limited"]},
             "capture_quality": {"type": "string", "enum": ["good", "retake_recommended"]},
             "observations": {

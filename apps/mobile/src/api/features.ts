@@ -62,7 +62,8 @@ export function createFeatureApi(call: ApiCall) {
     getTrainingStats: (profileId: string, end: string) => send<TrainingStats>(profileId, `training-stats?end=${id(end)}`),
 
     getChat: (profileId: string) => send<ChatState>(profileId, "chat"),
-    setChatConsent: (profileId: string, accepted: boolean, policyVersion: string) => send<ChatState>(profileId, "chat/consent", "PUT", { accepted, policyVersion }),
+    /** `recipient` is the company AiConsent names; the server refuses an agreement that named another one. */
+    setAiConsent: (profileId: string, accepted: boolean) => send<ChatState>(profileId, "chat/consent", "PUT", { accepted, recipient: "anthropic" }),
     clearChat: (profileId: string) => send<ChatState>(profileId, "chat", "DELETE"),
     estimateMeal: (profileId: string, text: string, mealType: MealType) => send<MealEstimateResult>(profileId, "meal-estimates", "POST", { text, mealType })
   };
