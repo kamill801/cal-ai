@@ -13,8 +13,8 @@ router = APIRouter(include_in_schema=False)
 
 OPERATOR = "아르케"
 SUPPORT_EMAIL = "arche.ai.kr@gmail.com"
-DEFAULT_POLICY_EFFECTIVE_DATE = "2026-12-24"
-DEFAULT_POLICY_VERSION = "2026-12-24.2"
+DEFAULT_POLICY_EFFECTIVE_DATE = "2026-12-25"
+DEFAULT_POLICY_VERSION = "2026-12-25.1"
 
 PAGES = {
     "privacy": ("개인정보처리방침", """

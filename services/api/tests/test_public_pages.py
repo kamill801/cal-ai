@@ -132,8 +132,8 @@ def test_get_pages_never_authenticate_or_operate_on_accounts(path, _title, monke
 def test_policy_effective_date_and_version_are_public_and_configurable(path, _title, monkeypatch):
     client = TestClient(app)
     default = client.get(path).text
-    assert '<time datetime="2026-12-24">2026-12-24</time>' in default
-    assert "정책 문서 버전: 2026-12-24.2" in default
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in default
+    assert "정책 문서 버전: 2026-12-25.1" in default
     monkeypatch.setenv("PUBLIC_POLICY_EFFECTIVE_DATE", "2026-12-01")
     monkeypatch.setenv("PUBLIC_POLICY_VERSION", "2026-12-01.2")
     configured = client.get(path).text
@@ -157,8 +157,8 @@ def test_policy_effective_date_and_version_are_public_and_configurable(path, _ti
 def test_invalid_public_metadata_falls_back_without_leaking_values(setting, value, monkeypatch):
     monkeypatch.setenv(setting, value)
     html = TestClient(app).get("/privacy").text
-    assert '<time datetime="2026-12-24">2026-12-24</time>' in html
-    assert "정책 문서 버전: 2026-12-24.2" in html
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in html
+    assert "정책 문서 버전: 2026-12-25.1" in html
     if value:
         assert value not in html
 

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.diary_schemas import MealNutrition, MealType
 
-AI_POLICY_VERSION = "2026-12-24.2"
+AI_POLICY_VERSION = "2026-12-25.1"
 AI_RECIPIENT = "anthropic"
 
 
