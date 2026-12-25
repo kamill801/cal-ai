@@ -207,7 +207,6 @@ export interface ChatMessage {
 
 export interface ChatState {
   consented: boolean;
-  policyVersion: string;
   dailyLimit: number;
   usedToday: number;
   messages: ChatMessage[];

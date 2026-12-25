@@ -44,6 +44,11 @@ test("mobile photo → confirmation → save → home → workout → progress �
   const upload = await client.presignImageUpload({ localAssetId: "http-fixture", fileName: "meal.png", contentType: "image/png", byteSize: 100 });
   const completed = await client.completeImageUpload({ imageUploadId: upload.imageUploadId, objectKey: upload.objectKey, fileName: "meal.png", contentType: "image/png", byteSize: 100 });
   state = reduce(state, { type: "IMAGE_UPLOADED", imageUploadId: completed.imageUploadId, mealType: "dinner" });
+  await client.setAiConsent(profileId, false);
+  assert.equal((await client.getCoachDashboard(profileId, today)).aiConsented, false);
+  await assert.rejects(client.createAnalysisJob({ imageUploadId: completed.imageUploadId, profileId, mealType: "dinner" }), { code: "ai_consent_required" });
+  assert.equal((await client.setAiConsent(profileId, true)).consented, true);
+  assert.equal((await client.getCoachDashboard(profileId, today)).aiConsented, true);
   const job = await client.createAnalysisJob({ imageUploadId: completed.imageUploadId, profileId, mealType: "dinner" });
   state = reduce(state, { type: "ANALYSIS_JOB_CREATED", analysisJobId: job.analysisJobId });
   state = reduce(state, { type: "ANALYSIS_JOB_LOADED", job: await client.getAnalysisJob(job.analysisJobId) });

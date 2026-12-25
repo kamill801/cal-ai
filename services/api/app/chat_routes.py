@@ -6,14 +6,18 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
-from app.chat_schemas import AiTextConsentRequest, ChatMessageRequest, ChatStateResponse, MealEstimateRequest, MealEstimateResponse
+from app.chat_schemas import AiConsentRequest, ChatMessageRequest, ChatStateResponse, MealEstimateRequest, MealEstimateResponse
 from app.coach_routes import _error, _not_found, _persistence_error, authorized_coach_repository, meal_repository
 from app.services import chat
-from app.services.analysis_provider import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError, StructuredOutputMalformedError
+from app.services.ai_consent import AiConsentOutdatedError, AiConsentRequiredError
+from app.services.ai_errors import AnalysisProviderConfigurationError, AnalysisProviderUnavailableError, StructuredOutputMalformedError
 from app.services.chat_provider import ChatProvider, get_chat_provider
 from app.services.coach_common import CoachNotFoundError
 from app.services.coach_repository import CoachRepository
 from app.services.persistence import PersistenceError, PersistenceRepository
+
+AI_CONSENT_MESSAGE = "AI 기능을 쓰려면 먼저 안내를 확인하고 동의해 주세요. 안내가 보이지 않으면 앱을 최신 버전으로 업데이트해 주세요."
+AI_CONSENT_OUTDATED_MESSAGE = "AI 기능 안내가 바뀌었어요. 앱을 최신 버전으로 업데이트한 뒤 다시 확인해 주세요."
 
 router = APIRouter(prefix="/v1/profiles", tags=["chat"])
 
@@ -31,8 +35,10 @@ def chat_errors(limit_message: str = "") -> Iterator[None]:
         yield
     except CoachNotFoundError as exc:
         raise _not_found(exc) from exc
-    except chat.AiConsentRequiredError as exc:
-        raise _error(403, str(exc), "AI에 기록을 보내려면 먼저 동의가 필요해요.", False, "validation") from exc
+    except AiConsentRequiredError as exc:
+        raise _error(403, str(exc), AI_CONSENT_MESSAGE, False, "validation") from exc
+    except AiConsentOutdatedError as exc:
+        raise _error(403, str(exc), AI_CONSENT_OUTDATED_MESSAGE, False, "validation") from exc
     except chat.AnswerInProgressError as exc:
         raise _error(409, str(exc), "아직 앞의 답변을 쓰고 있어요. 잠시 후 다시 눌러 주세요.", True, "validation") from exc
     except chat.DailyLimitError as exc:
@@ -51,10 +57,10 @@ def get_chat(profile_id: str, repository: CoachRepository = Depends(authorized_c
 
 @router.put("/{profile_id}/chat/consent", response_model=ChatStateResponse)
 def put_chat_consent(
-    profile_id: str, payload: AiTextConsentRequest, repository: CoachRepository = Depends(authorized_coach_repository),
+    profile_id: str, payload: AiConsentRequest, repository: CoachRepository = Depends(authorized_coach_repository),
 ) -> ChatStateResponse:
     with chat_errors():
-        return chat.set_ai_text_consent(profile_id, payload, repository=repository)
+        return chat.set_ai_consent(profile_id, payload, repository=repository)
 
 
 @router.delete("/{profile_id}/chat", response_model=ChatStateResponse)

@@ -30,6 +30,7 @@ from app.coach_schemas import (
     WorkoutSessionResponse,
 )
 from app.schemas import DashboardMeal, DashboardTodayResponse, MealLogRequest, NextMealGuidance, NutrientGap, NutritionTarget, OnboardingRequest, SavedImpactResponse
+from app.services.ai_consent import ai_allowed
 from app.services.coach_common import KOREA, CoachNotFoundError, korea_today, needs_recovery_adjustment, recent_wellness, record_id, require_profile
 from app.services.coach_repository import CoachRepository, now_iso, one_connection
 from app.services.diary import MEAL_KIND, current_fasting, list_direct_meals, profile_meal_records, save_direct_meal, water_day
@@ -113,6 +114,7 @@ def dashboard_today(
         next_action=next_action,
         water=water_day(profile_id, dashboard_date, repository=repository),
         fasting=current_fasting(profile_id, repository),
+        ai_consented=ai_allowed(profile_id, repository),
     )
 
 

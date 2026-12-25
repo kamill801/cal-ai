@@ -1,9 +1,9 @@
-import type { ChatState, EditableMeal, MealEstimate, MealLibrary, MealSource, MealType, NutritionTarget } from "@cal-ai/shared";
+import type { EditableMeal, MealEstimate, MealLibrary, MealSource, MealType, NutritionTarget } from "@cal-ai/shared";
 import { Plus, Star, Trash2 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Keyboard, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ApiClientError, type CalAiApiClient } from "../api";
-import { AiTextConsent } from "../components/AiTextConsent";
+import { AiConsent } from "../components/AiConsent";
 import { Choices, confirmAction, Field, FormScroll, Notice, PrimaryButton, ScreenHeader, Segments, showMessage, ui, uiColors } from "../components/ui";
 import { caloriesFromMacros, clockTime, dayTitle, mealTypeOptions, nutritionDraft, nutritionFields, parseClock, parseNutritionDraft, requestKeys, scaleNutrition, shiftDate, type NutritionDraft } from "../flow/diary";
 import { mealTypeForTime } from "../flow/mealTypeForTime";
@@ -21,9 +21,11 @@ const modes = [
 ] as const;
 const amounts = [{ value: 0.5, label: "절반" }, { value: 1, label: "그대로" }, { value: 1.5, label: "1.5배" }, { value: 2, label: "2배" }] as const;
 
-export function MealEntryScreen({ api, profileId, date, today, initialMode, meal, prefill, onClose, onSaved }: {
+export function MealEntryScreen({ api, profileId, aiConsented, onAiConsent, date, today, initialMode, meal, prefill, onClose, onSaved }: {
   readonly api: CalAiApiClient;
   readonly profileId: string;
+  readonly aiConsented: boolean;
+  readonly onAiConsent: (accepted: boolean) => Promise<void>;
   readonly date: string;
   readonly today: string;
   readonly initialMode: MealEntryMode;
@@ -120,7 +122,7 @@ export function MealEntryScreen({ api, profileId, date, today, initialMode, meal
             onQuickAdd={(item, from) => void save({ ...item, source: from })} />
         ) : null}
         {mode === "text" ? (
-          <TextEstimatePanel api={api} profileId={profileId} mealType={mealType} estimate={estimate} onBusy={setCalculating}
+          <TextEstimatePanel api={api} profileId={profileId} aiConsented={aiConsented} onAiConsent={onAiConsent} mealType={mealType} estimate={estimate} onBusy={setCalculating}
             onEstimate={(value) => { setEstimate(value); if (value) fill(value, "ai_text"); }} />
         ) : null}
         {showForm ? form : null}
@@ -218,23 +220,14 @@ function LibraryRow({ item, detail, busy, favorite, onPick, onQuickAdd, onRemove
   );
 }
 
-function TextEstimatePanel({ api, profileId, mealType, estimate, onBusy, onEstimate }: {
-  readonly api: CalAiApiClient; readonly profileId: string; readonly mealType: MealType; readonly estimate?: MealEstimate; readonly onBusy: (busy: boolean) => void; readonly onEstimate: (estimate?: MealEstimate) => void;
+function TextEstimatePanel({ api, profileId, aiConsented, onAiConsent, mealType, estimate, onBusy, onEstimate }: {
+  readonly api: CalAiApiClient; readonly profileId: string; readonly aiConsented: boolean; readonly onAiConsent: (accepted: boolean) => Promise<void>;
+  readonly mealType: MealType; readonly estimate?: MealEstimate; readonly onBusy: (busy: boolean) => void; readonly onEstimate: (estimate?: MealEstimate) => void;
 }) {
-  const [state, setState] = useState<ChatState>();
   const [text, setText] = useState("");
   const [question, setQuestion] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let current = true;
-    setError(undefined);
-    api.getChat(profileId).then((value) => { if (current) setState(value); })
-      .catch((reason: unknown) => { if (current) setError(reason instanceof ApiClientError ? reason.userMessage : "AI 설정을 불러오지 못했어요."); });
-    return () => { current = false; };
-  }, [api, profileId, attempt]);
 
   // An answer that arrives after the user moved on to typing the values must not replace what they typed.
   const open = useRef(true);
@@ -243,35 +236,32 @@ function TextEstimatePanel({ api, profileId, mealType, estimate, onBusy, onEstim
     return () => { open.current = false; };
   }, []);
 
-  async function run<T>(action: () => Promise<T>, done: (value: T) => void): Promise<void> {
+  async function calculate(): Promise<void> {
     if (busy) return;
     Keyboard.dismiss();
     setBusy(true);
     onBusy(true);
     setError(undefined);
     try {
-      const value = await action();
-      if (open.current) done(value);
+      const result = await api.estimateMeal(profileId, text.trim(), mealType);
+      if (!open.current) return;
+      onEstimate(result.estimate);
+      setQuestion(result.estimate ? undefined : result.question ?? "음식 이름과 양을 조금 더 자세히 써 주세요.");
     } catch (reason) {
-      setError(reason instanceof ApiClientError ? reason.userMessage : "요청을 처리하지 못했어요. 다시 시도해 주세요.");
-      if (reason instanceof ApiClientError && reason.status === 403) setAttempt((value) => value + 1);
+      // AI was turned off on another device: the notice takes the place of an error.
+      if (reason instanceof ApiClientError && reason.code === "ai_consent_required") return;
+      setError(reason instanceof ApiClientError ? reason.userMessage : "계산하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setBusy(false);
       if (open.current) onBusy(false);
     }
   }
 
-  if (!state) return error ? <Notice tone="error" text={error} onRetry={() => setAttempt((value) => value + 1)} /> : <ActivityIndicator color={freshGreen.indicator} />;
-  if (!state.consented) {
-    return <AiTextConsent busy={busy} error={error} onAccept={() => void run(() => api.setChatConsent(profileId, true, state.policyVersion), setState)} />;
-  }
+  if (!aiConsented) return <AiConsent onAccept={() => onAiConsent(true)} />;
   return (
     <>
       <Field label="먹은 음식을 글로 써 주세요" value={text} onChange={setText} multiline maxLength={500} placeholder="예: 김치찌개 1인분이랑 공깃밥 하나, 계란말이 두 조각" disabled={busy} />
-      <PrimaryButton label={estimate ? "다시 계산" : "칼로리 계산"} busy={busy} disabled={!text.trim()} onPress={() => void run(() => api.estimateMeal(profileId, text.trim(), mealType), (result) => {
-        onEstimate(result.estimate);
-        setQuestion(result.estimate ? undefined : result.question ?? "음식 이름과 양을 조금 더 자세히 써 주세요.");
-      })} />
+      <PrimaryButton label={estimate ? "다시 계산" : "칼로리 계산"} busy={busy} disabled={!text.trim()} onPress={() => void calculate()} />
       {question ? <Notice text={question} /> : null}
       {error ? <Notice tone="error" text={error} /> : null}
       {estimate ? (

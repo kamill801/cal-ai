@@ -43,7 +43,10 @@ def test_no_prior_consent_means_no_health_or_analytics_writes(client):
     }
     for method, path in [("POST", "/v1/onboarding"), ("POST", "/v1/image-uploads/presign"),
                          ("POST", "/image-uploads/presign"), ("GET", "/v1/dashboard/today"),
-                         ("GET", "/v1/profiles/missing/progress"), ("POST", "/v1/analytics/heartbeat")]:
+                         ("GET", "/v1/profiles/missing/progress"), ("POST", "/v1/analytics/heartbeat"),
+                         # The AI notice comes later, so nothing may reach an AI before the start consent either.
+                         ("POST", "/v1/profiles/missing/chat/messages"), ("POST", "/v1/profiles/missing/meal-estimates"),
+                         ("POST", "/v1/analysis-jobs")]:
         response = client.request(method, path, json={})
         assert response.status_code == 403, path
         assert response.json()["detail"]["code"] == "health_data_consent_required"

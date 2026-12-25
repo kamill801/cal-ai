@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.diary_schemas import MealNutrition, MealType
 
-AI_TEXT_POLICY_VERSION = "2026-12-24.1"
+AI_POLICY_VERSION = "2026-12-25.1"
+AI_RECIPIENT = "anthropic"
 
 
 class MealEstimate(BaseModel):
@@ -69,23 +70,25 @@ class ChatUsage(BaseModel):
     finished: bool = False
 
 
-class AiTextConsent(BaseModel):
+class AiConsent(BaseModel):
     id: str
     profile_id: str
     accepted: bool
+    # Answers saved before the switch to Claude have no recipient; they named OpenAI.
+    recipient: str = "openai"
     policy_version: str
     decided_at: str
     created_at: str
 
 
-class AiTextConsentRequest(BaseModel):
+class AiConsentRequest(BaseModel):
     accepted: bool
-    policy_version: str = Field(min_length=1, max_length=40)
+    # The company the app named when it asked. Older apps do not send it.
+    recipient: str | None = Field(default=None, max_length=40)
 
 
 class ChatStateResponse(BaseModel):
     consented: bool
-    policy_version: str
     daily_limit: int = Field(ge=0)
     used_today: int = Field(ge=0)
     messages: list[ChatMessage]

@@ -1,5 +1,6 @@
 import os
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main as api_main
@@ -7,12 +8,13 @@ from app.main import app
 from app.services.analysis_provider import (
     AnalysisProviderConfigurationError,
     AnalysisProviderDryRunError,
-    OpenAIAnalysisProvider,
+    ClaudeAnalysisProvider,
     StructuredOutputMalformedError,
 )
 from app.services import persistence as persistence_module
 from app.services.persistence import PostgresPersistenceRepository, SQLitePersistenceRepository
 from app.services.storage import R2StorageAdapter, StorageObjectMetadata
+from fake_claude import PHOTO, FakeClaude, message, text
 
 
 client = TestClient(app)
@@ -427,38 +429,29 @@ def test_ready_reports_misconfigured_r2(monkeypatch) -> None:
     assert "R2_SECRET_ACCESS_KEY" in response.json()["storage"]["message"]
 
 
-def test_ready_reports_openai_configuration_without_exposing_secret(monkeypatch) -> None:
-    monkeypatch.setenv("AI_PROVIDER", "openai")
-    monkeypatch.setenv("AI_MODEL_VISION", "gpt-5.5")
-    monkeypatch.delenv("AI_PROVIDER_API_KEY", raising=False)
+@pytest.mark.parametrize(("env", "status", "message"), [
+    ({}, "misconfigured", "claude_api_key_missing"),
+    ({"ANTHROPIC_API_KEY": "sentinel-key", "ANTHROPIC_MODEL": "sk-sentinel"}, "misconfigured", "claude_model_invalid"),
+    ({"ANTHROPIC_API_KEY": "sentinel-key"}, "ok", "Claude configured"),
+])
+def test_ready_reports_claude_configuration_without_exposing_values(monkeypatch, env, status, message) -> None:
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {"AI_PROVIDER": "anthropic", **env}.items():
+        monkeypatch.setenv(name, value)
 
     response = client.get("/ready")
 
     assert response.status_code == 200
-    assert response.json()["status"] == "degraded"
-    assert response.json()["ai"] == {
-        "status": "misconfigured",
-        "provider": "openai",
-        "message": "OpenAI API key is missing",
-    }
-    assert "test-key" not in response.text
+    assert response.json()["status"] == ("ok" if status == "ok" else "degraded")
+    assert response.json()["ai"] == {"status": status, "provider": "anthropic", "message": message}
+    assert "sentinel" not in response.text
 
 
-def test_ready_never_echoes_openai_model_environment_value(monkeypatch) -> None:
-    secret_like_model_value = "sk-sensitive-value-must-not-be-returned"
+def test_ready_flags_a_provider_setting_left_from_before_the_switch(monkeypatch) -> None:
     monkeypatch.setenv("AI_PROVIDER", "openai")
-    monkeypatch.setenv("AI_PROVIDER_API_KEY", "test-provider-key")
-    monkeypatch.setenv("AI_MODEL_VISION", secret_like_model_value)
 
-    response = client.get("/ready")
-
-    assert response.status_code == 200
-    assert response.json()["ai"] == {
-        "status": "misconfigured",
-        "provider": "openai",
-        "message": "OpenAI vision model is invalid",
-    }
-    assert secret_like_model_value not in response.text
+    assert client.get("/ready").json()["ai"]["status"] == "misconfigured"
 
 
 def test_recreating_deterministic_mock_job_clears_stale_persisted_response() -> None:
@@ -711,7 +704,7 @@ def test_analysis_job_serialized_contract_shape() -> None:
     assert body["result"]["clarification_question"]["options"][0]["helper_text"]
 
 
-def test_openai_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypatch) -> None:
+def test_claude_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypatch) -> None:
     raw_result = """{
       "id": "provider-result",
       "meal_name": "두부 비빔밥",
@@ -745,21 +738,39 @@ def test_openai_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypat
         ]
       }
     }"""
-    provider = OpenAIAnalysisProvider(
-        api_key="test-key",
-        vision_model="gpt-5.5",
-        text_model="gpt-5.5",
-        responses_call=lambda payload, api_key: raw_result,
-    )
+    fake = FakeClaude(message(text(raw_result)))
+    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6", connect=fake.connect)
+    monkeypatch.setattr(api_main, "resolve_analysis_image_reference", lambda *args, **kwargs: PHOTO)
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: provider)
     upload_id = upload_demo_image("live-analysis-demo")
 
-    create_response = client.post(
-        "/v1/analysis-jobs",
-        json={"image_upload_id": upload_id, "meal_type": "lunch"},
-    )
+    profile_id = client.post("/v1/onboarding", json={
+        "age": 33, "sex": "female", "height_cm": 165, "current_weight_kg": 62, "goal_type": "lose", "activity_level": "light",
+    }).json()["profile_id"]
+    job = {"image_upload_id": upload_id, "meal_type": "lunch", "profile_id": profile_id}
 
-    assert create_response.status_code == 200
+    # The photo stays here until the person agreed to the notice that names Anthropic.
+    def dashboard() -> dict:
+        return client.get(f"/v1/profiles/{profile_id}/dashboard/today").json()
+
+    def answer(**body) -> object:
+        return client.put(f"/v1/profiles/{profile_id}/chat/consent", json=body)
+
+    assert dashboard()["ai_consented"] is False
+    refused = [client.post("/v1/analysis-jobs", json=body) for body in (job, {**job, "profile_id": None})]
+    assert answer(accepted=True, policy_version="2026-12-24.1").json()["detail"]["code"] == "ai_consent_outdated"
+    refused.append(client.post("/v1/analysis-jobs", json=job))
+    answer(accepted=True, recipient="anthropic")
+    assert dashboard()["ai_consented"] is True
+    answer(accepted=False, recipient="anthropic")
+    refused.append(client.post("/v1/analysis-jobs", json=job))
+    assert [(item.status_code, item.json()["detail"]["code"]) for item in refused] == [(403, "ai_consent_required")] * 4
+    assert fake.sent == []
+    answer(accepted=True, recipient="anthropic")
+
+    create_response = client.post("/v1/analysis-jobs", json=job)
+
+    assert create_response.status_code == 200 and len(fake.sent) == 1
     job_id = create_response.json()["analysis_job_id"]
     poll_response = client.get(f"/v1/analysis-jobs/{job_id}")
     assert poll_response.status_code == 200
@@ -795,16 +806,11 @@ def test_openai_analysis_result_is_persisted_for_poll_clarify_and_save(monkeypat
     assert save_response.json()["dashboard"]["meals"][0]["name"] == "두부 비빔밥"
 
 
-def test_openai_provider_rejects_unknown_persisted_job(monkeypatch) -> None:
-    provider = OpenAIAnalysisProvider(
-        api_key="test-key",
-        vision_model="gpt-5.5",
-        text_model="gpt-5.5",
-        responses_call=lambda payload, api_key: "{}",
-    )
+def test_claude_provider_rejects_unknown_persisted_job(monkeypatch) -> None:
+    provider = ClaudeAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6")
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: provider)
 
-    response = client.get("/v1/analysis-jobs/openai-missing")
+    response = client.get("/v1/analysis-jobs/claude-missing")
 
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "analysis_job_not_found"
@@ -933,8 +939,10 @@ def test_save_contract_requires_clarification_value() -> None:
 
 def test_malformed_provider_output_returns_safe_503(monkeypatch) -> None:
     class MalformedProvider:
+        processes_jobs_synchronously = False
+
         def create_job(self, payload):
-            raise StructuredOutputMalformedError("openai_output_malformed")
+            raise StructuredOutputMalformedError("claude_output_malformed")
 
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: MalformedProvider())
 
@@ -950,13 +958,15 @@ def test_malformed_provider_output_returns_safe_503(monkeypatch) -> None:
         "retryable": True,
         "kind": "provider",
     }
-    assert "openai_output_malformed" not in response.text
+    assert "claude_output_malformed" not in response.text
 
 
 def test_provider_dry_run_returns_distinct_safe_503(monkeypatch) -> None:
     class DryRunProvider:
+        processes_jobs_synchronously = False
+
         def create_job(self, payload):
-            raise AnalysisProviderDryRunError("openai_provider_dry_run_only")
+            raise AnalysisProviderDryRunError("claude_uses_saved_results")
 
     monkeypatch.setattr(api_main, "get_analysis_provider", lambda: DryRunProvider())
 
@@ -972,11 +982,13 @@ def test_provider_dry_run_returns_distinct_safe_503(monkeypatch) -> None:
         "retryable": False,
         "kind": "provider",
     }
-    assert "openai_provider_dry_run_only" not in response.text
+    assert "claude_uses_saved_results" not in response.text
 
 
 def test_provider_configuration_returns_distinct_safe_503(monkeypatch) -> None:
     class MisconfiguredProvider:
+        processes_jobs_synchronously = False
+
         def create_job(self, payload):
             raise AnalysisProviderConfigurationError("ai_provider_api_key_missing")
 

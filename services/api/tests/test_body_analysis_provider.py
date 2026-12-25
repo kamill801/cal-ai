@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from app.services.analysis_provider import AnalysisProviderConfigurationError, StructuredOutputMalformedError
-from app.services.body_analysis_provider import MockBodyAnalysisProvider, OpenAIBodyAnalysisProvider, get_body_analysis_provider
+from app.services.body_analysis_provider import ClaudeBodyAnalysisProvider, MockBodyAnalysisProvider, get_body_analysis_provider
+from fake_claude import PHOTO, FakeClaude, message, text
+
+
+def claude(output: object) -> tuple[ClaudeBodyAnalysisProvider, FakeClaude]:
+    fake = FakeClaude(message(text(output)))
+    return ClaudeBodyAnalysisProvider(api_key="test-key", model="claude-sonnet-5-6", connect=fake.connect), fake
 
 
 def valid_body_analysis() -> dict[str, object]:
     return {
-        "provider": "openai",
+        "provider": "anthropic",
         "confidence": "limited",
         "capture_quality": "good",
         "observations": [{"title": "촬영 조건", "detail": "전신이 프레임 안에 보여요."}],
@@ -29,82 +33,38 @@ def test_mock_body_analysis_is_safe_and_does_not_use_image_reference() -> None:
     assert "secret-signed-url" not in result.model_dump_json()
 
 
-def test_openai_body_payload_is_private_structured_and_safety_bounded() -> None:
-    captured: dict[str, object] = {}
+def test_body_request_is_structured_and_safety_bounded() -> None:
+    provider, fake = claude(valid_body_analysis())
+    result = provider.analyze(image_reference=PHOTO, view="front", has_previous=True)
 
-    def fake_call(payload: dict[str, object], api_key: str) -> str:
-        captured.update(payload)
-        assert api_key == "test-key"
-        return json.dumps(valid_body_analysis(), ensure_ascii=False)
-
-    result = OpenAIBodyAnalysisProvider(api_key="test-key", vision_model="gpt-test", responses_call=fake_call).analyze(
-        image_reference="https://private.example/signed",
-        view="front",
-        has_previous=True,
-    )
-
-    assert result.provider == "openai"
-    assert captured["store"] is False
-    assert captured["text"]["format"]["strict"] is True
-    serialized = json.dumps(captured)
-    assert "input_image" in serialized
-    assert "body-fat percentage" in serialized
-    assert "prior image" in serialized
+    assert (result.provider, provider.name, provider.model_name) == ("anthropic", "anthropic", "claude-sonnet-5-6")
+    sent = fake.sent[0]
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+    assert sent["messages"][0]["content"][0]["type"] == "image"
+    assert "body-fat percentage" in sent["system"] and "prior image" in sent["system"]
 
 
-def test_openai_body_analysis_fails_closed_on_malformed_output() -> None:
-    calls = 0
-
-    def malformed_call(_payload: dict[str, object], _key: str) -> str:
-        nonlocal calls
-        calls += 1
-        return '{"provider":"openai"}'
-
-    provider = OpenAIBodyAnalysisProvider(
-        api_key="test-key",
-        vision_model="gpt-test",
-        responses_call=malformed_call,
-    )
+@pytest.mark.parametrize("output", [
+    {"provider": "anthropic"},
+    {**valid_body_analysis(), "observations": [{"title": "체성분", "detail": "체지방률은 약 18%로 보여요."}]},
+])
+def test_body_analysis_fails_closed_on_malformed_or_sensitive_output(output: dict[str, object]) -> None:
+    provider, fake = claude(output)
 
     with pytest.raises(StructuredOutputMalformedError):
-        provider.analyze(image_reference="https://private.example/signed", view="front", has_previous=False)
-    assert calls == 2
+        provider.analyze(image_reference=PHOTO, view="front", has_previous=False)
+    assert len(fake.sent) == 2
 
 
-def test_openai_body_analysis_fails_closed_on_schema_valid_sensitive_inference() -> None:
-    calls = 0
+def test_body_analysis_replaces_model_controlled_safety_note() -> None:
+    provider, _ = claude({**valid_body_analysis(), "safety_note": "체지방률은 약 18%로 보여요."})
 
-    def unsafe_call(_payload: dict[str, object], _key: str) -> str:
-        nonlocal calls
-        calls += 1
-        output = valid_body_analysis()
-        output["observations"] = [{"title": "체성분", "detail": "체지방률은 약 18%로 보여요."}]
-        return json.dumps(output, ensure_ascii=False)
+    note = provider.analyze(image_reference=PHOTO, view="front", has_previous=False).safety_note
 
-    provider = OpenAIBodyAnalysisProvider(api_key="test-key", vision_model="gpt-test", responses_call=unsafe_call)
-
-    with pytest.raises(StructuredOutputMalformedError):
-        provider.analyze(image_reference="https://private.example/signed", view="front", has_previous=False)
-    assert calls == 2
+    assert "18%" not in note and "판단하지 않아요" in note
 
 
-def test_openai_body_analysis_replaces_model_controlled_safety_note() -> None:
-    def unsafe_note_call(_payload: dict[str, object], _key: str) -> str:
-        output = valid_body_analysis()
-        output["safety_note"] = "체지방률은 약 18%로 보여요."
-        return json.dumps(output, ensure_ascii=False)
-
-    result = OpenAIBodyAnalysisProvider(
-        api_key="test-key",
-        vision_model="gpt-test",
-        responses_call=unsafe_note_call,
-    ).analyze(image_reference="https://private.example/signed", view="front", has_previous=False)
-
-    assert result.safety_note != "체지방률은 약 18%로 보여요."
-    assert "판단하지 않아요" in result.safety_note
-
-
-def test_body_provider_requires_key_only_when_openai_is_enabled() -> None:
+def test_body_provider_requires_key_only_when_claude_is_enabled() -> None:
     assert isinstance(get_body_analysis_provider({"BODY_AI_PROVIDER": "mock"}), MockBodyAnalysisProvider)
     with pytest.raises(AnalysisProviderConfigurationError):
-        get_body_analysis_provider({"BODY_AI_PROVIDER": "openai"})
+        get_body_analysis_provider({"BODY_AI_PROVIDER": "anthropic"})

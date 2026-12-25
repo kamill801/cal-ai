@@ -46,9 +46,7 @@ export function PrivacyConsentScreen({ policyVersion, status, error, onSubmit, o
       <TrustBuddy size={88} pose="coach" />
     </View>
     <Text style={styles.sectionTitle}>건강·운동 기록의 저장과 사용</Text>
-    <Text style={styles.body}>입력한 나이, 성별, 키, 체중, 목표와 운동 정보는 앱 서버에 전송·저장하고, 영양 목표 계산과 맞춤 운동·코칭에 사용해요. 이후 저장한 식사·물·공복 시간·체중·회복·운동 기록도 계정에 연결해 사용해요.</Text>
-    <Text style={styles.body}>음식 사진은 선택 사항이에요. 사진을 보내기 전에 OpenAI의 영양 분석을 따로 안내하고 매번 동의를 받아요.{bodyPhotoEnabled ? " 신체 사진은 별도로 동의한 뒤 선택해서 보내요." : ""}</Text>
-    <Text style={styles.body}>AI 대화와 글로 식사 추정하기도 선택 사항이에요. 처음 쓸 때 OpenAI로 보내는 내용을 안내하고 따로 동의를 받아요.</Text>
+    <Text style={styles.body}>입력한 나이, 성별, 키, 체중, 목표와 운동 정보는 앱 서버에 전송·저장하고, 영양 목표 계산과 맞춤 운동·코칭에 사용해요. 이후 저장한 식사·물·공복 시간·체중·회복·운동 기록도 계정에 연결해 사용해요.{bodyPhotoEnabled ? " 신체 사진은 별도로 동의한 뒤 선택해서 보내요." : ""}</Text>
     <Text style={styles.body}>건강 기록 사용에 동의하지 않으면 기록 기능을 시작하지 않아요. 개인정보 안내, 문의, 계정 삭제와 로그아웃은 동의 없이도 이용할 수 있어요.</Text>
     <ConsentCheckbox label="건강·운동 정보의 서버 전송·저장과 목표 계산·코칭 사용에 동의합니다 (기록 기능 이용 시 필요)"
       checked={healthConsent} disabled={loading} onChange={() => setHealthConsent((value) => !value)} />

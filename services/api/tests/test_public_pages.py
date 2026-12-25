@@ -94,7 +94,7 @@ def test_public_documents_have_accessible_structure_and_no_active_content(path, 
 @pytest.mark.parametrize("path,_title", PUBLIC_PAGES)
 def test_public_pages_do_not_expose_credentials_or_reflect_request(path, _title, monkeypatch):
     secret_names = (
-        "DATABASE_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "AI_PROVIDER_API_KEY",
+        "DATABASE_URL", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY",
         "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "CRON_SECRET",
         "ADMIN_LOGIN_USERNAME", "ADMIN_LOGIN_EMAIL", "GROBLE_WEBHOOK_SECRET",
         "PLAY_REVIEWER_EMAIL", "PLAY_REVIEWER_PASSWORD", "SENTRY_DSN", "POSTHOG_KEY",
@@ -132,8 +132,8 @@ def test_get_pages_never_authenticate_or_operate_on_accounts(path, _title, monke
 def test_policy_effective_date_and_version_are_public_and_configurable(path, _title, monkeypatch):
     client = TestClient(app)
     default = client.get(path).text
-    assert '<time datetime="2026-12-24">2026-12-24</time>' in default
-    assert "정책 문서 버전: 2026-12-24.1" in default
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in default
+    assert "정책 문서 버전: 2026-12-25.1" in default
     monkeypatch.setenv("PUBLIC_POLICY_EFFECTIVE_DATE", "2026-12-01")
     monkeypatch.setenv("PUBLIC_POLICY_VERSION", "2026-12-01.2")
     configured = client.get(path).text
@@ -157,8 +157,8 @@ def test_policy_effective_date_and_version_are_public_and_configurable(path, _ti
 def test_invalid_public_metadata_falls_back_without_leaking_values(setting, value, monkeypatch):
     monkeypatch.setenv(setting, value)
     html = TestClient(app).get("/privacy").text
-    assert '<time datetime="2026-12-24">2026-12-24</time>' in html
-    assert "정책 문서 버전: 2026-12-24.1" in html
+    assert '<time datetime="2026-12-25">2026-12-25</time>' in html
+    assert "정책 문서 버전: 2026-12-25.1" in html
     if value:
         assert value not in html
 
@@ -170,9 +170,9 @@ def test_privacy_covers_sensitive_data_and_actual_conditional_processing():
         "권한 철회만으로 이미 업로드한 사진이 삭제되지는 않습니다", "별도의 AI 분석 동의",
         "동의 시각·제공자·모델·동의 정책 버전", "보정 답변", "회복 메모",
         "이용 기록이 항상 익명인 것은 아닙니다", "SecureStore", "SQLite", "Neon",
-        "Vercel", "Supabase", "카카오", "Cloudflare R2", "OpenAI",
-        "실제 AI 제공자로 활성화된 경우", "이전 사진 자체는 이 요청에 포함하지 않습니다",
-        "모든 로그·보관이 없거나 즉시 삭제된다고 보장하지 않습니다", "PostHog·Sentry",
+        "Vercel", "Supabase", "카카오", "Cloudflare R2", "Anthropic(미국)",
+        "AI 기능에 동의한 경우", "이전 사진 자체는 이 요청에 포함하지 않습니다",
+        "정책 위반으로 표시된 내용은 최대 2년까지 보관할 수 있고", "PostHog·Sentry",
         "처리 국가", "법적 근거", "미확인 사항", "처리 정지", "동의 철회",
         "이메일 발신 주소만으로 소유권을 확정하지 않으며", "18~100세",
         "실제 나이 확인이나 보호자 동의 확인이 아닙니다", "별도 설정",
@@ -302,9 +302,9 @@ def test_off_app_deletion_request_is_prominent_without_promising_automatic_erasu
 def test_ai_notice_separates_response_storage_from_provider_retention_and_reports():
     html = TestClient(app).get("/privacy").text
     for fact in (
-        "응답 저장 옵션과 별개로 부정사용 모니터링·안전 검토에 따른 보관",
+        "보통 30일 안에 삭제한다고 안내하지만",
         "이미 전송된 제공자 측 자료의 삭제를 뜻하지 않습니다",
-        "운영자는 OpenAI의 모델 학습용 데이터 공유를 사용하지 않습니다",
+        "운영자는 API로 보낸 내용을 Anthropic의 모델 학습에 쓰도록 허용하지 않습니다",
         "AI 결과가 부적절하거나 잘못되었다고 생각하면",
         "문의 접수만으로 제공자 측 자료 삭제가 자동 적용되지는 않습니다",
     ):
@@ -360,18 +360,20 @@ def test_vercel_routes_public_notices_before_spa_fallback():
     assert routes[public_route]["dest"] == "api/index.py"
 
 
-def test_privacy_discloses_food_photo_analysis_without_training_and_separate_choice():
+def test_privacy_names_anthropic_and_the_single_ai_consent():
     html = TestClient(app).get("/privacy").text
     for text in (
-        "매번 별도의 체크박스로 동의를 받습니다",
-        "AI 모델 학습을 위한 데이터 공유는 사용하지 않습니다",
-        "동의하지 않으면 사진 선택·전송을 시작하지 않으며",
+        "처음 쓸 때, Anthropic으로 보내는 내용을 한 번 안내하고 건강정보 처리 동의와 별도로 동의를 받습니다",
+        "동의 전에는 사진, 직접 쓴 글과 기록 요약을 Anthropic으로 보내지 않으며",
+        "사진을 고를 때마다 다시 묻지 않습니다",
+        "AI 모델 학습에 쓰도록 허용하지 않습니다",
+        "보통 30일 안에 삭제한다고 안내하지만",
+        "사진을 고르지 않으면 전송하지 않으며",
         "선택형 서비스 이용 분석 동의는 서로 다릅니다",
-        "2026년 12월 19일부터 적용됩니다",
+        "이 방침의 시행일부터는 OpenAI로 정보를 보내지 않습니다",
     ):
-        assert text in html
-    assert "학습 활용 여부·보관 예외는 실제 제공자 계약과 계정 설정을 확인해야 합니다" not in html
-    assert "모델 개선·학습에도 공유" not in html
+        assert text in html, text
+    assert "분석용 주소" not in html and "매번 별도의 체크박스" not in html
 
 
 def test_legal_pages_describe_apple_sign_in_and_revocation():
@@ -388,5 +390,5 @@ def test_legal_pages_describe_apple_sign_in_and_revocation():
 def test_privacy_policy_names_the_new_records_and_what_ai_text_sends():
     html = TestClient(app).get("/privacy").text
     for text in ("물 섭취량과 목표", "공복 시간의 시작·종료 시각", "내 운동 루틴", "AI 대화와 글로 쓴 식사", "기기에만 임시로 보관",
-                 "최근 대화, 나이·성별·키·체중·목표·활동량", "이름·이메일·사진은 이 요청에 넣지 않으며", "언제든 동의를 취소하거나 대화를 모두 지울 수 있습니다"):
+                 "최근 대화, 나이·성별·키·체중·목표·활동량", "이름과 이메일은 어느 요청에도 넣지 않으며", "언제든 AI 기능을 끄거나 대화를 모두 지울 수 있습니다"):
         assert text in html, text
