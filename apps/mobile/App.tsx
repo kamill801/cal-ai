@@ -11,6 +11,7 @@ import { useAuthSession, type AuthSessionState } from "./src/auth/useAuthSession
 import { flowErrorFromUnknown } from "./src/api/errorMapping";
 import { uploadImageToStorage } from "./src/api/imageUpload";
 import { connectPurchases, disconnectPurchases, loadProPackages, purchaseProPackage, proPlanOffered, restoreProPurchases, storePurchasesSupported, type ProPackage } from "./src/billing/purchases";
+import { CharacterProvider } from "./src/characters/CharacterProvider";
 import { AiConsent } from "./src/components/AiConsent";
 import { AppBottomNav, type MainTab } from "./src/components/AppBottomNav";
 import { confirmAction, FormScroll, showMessage } from "./src/components/ui";
@@ -53,7 +54,9 @@ export default function App() {
   // Remount all owner-bound state so late responses cannot populate another account.
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <OwnerApp key={scope} auth={auth} scope={scope} />
+      <CharacterProvider>
+        <OwnerApp key={scope} auth={auth} scope={scope} />
+      </CharacterProvider>
     </SafeAreaProvider>
   );
 }

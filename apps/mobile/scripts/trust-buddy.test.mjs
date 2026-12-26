@@ -19,16 +19,21 @@ function loadComponent(file, overrides = {}) {
     React: { createElement },
     require(id) {
       if (id in overrides) return overrides[id];
-      if (id.startsWith("../../assets/mascot/")) return id;
-      if (id === "react-native") return { Image: "Image" };
       throw new Error(`Unexpected module ${id}`);
     }
   }, { timeout: 1000 });
   return exports;
 }
 
-const { TrustBuddy } = loadComponent("components/TrustBuddy.tsx");
 const poses = ["welcome", "meal", "analysis", "workout", "progress", "coach", "celebrate"];
+
+function trustBuddy(character) {
+  return loadComponent("components/TrustBuddy.tsx", {
+    "react-native": { View: "View" },
+    "../characters/CharacterProvider": { useCharacter: () => ({ character }) },
+    "../characters/CharacterView": { CharacterView: "CharacterView" }
+  }).TrustBuddy;
+}
 
 test("production entry never imports the inert visual preview", () => {
   const entry = readFileSync(new URL("../index.js", import.meta.url), "utf8");
@@ -37,28 +42,31 @@ test("production entry never imports the inert visual preview", () => {
   assert.doesNotMatch(entry, /kongbi-visual-preview/);
 });
 
-for (const pose of poses) {
-  test(`Malcha ${pose} uses its bundled image and a meaningful Korean image label`, () => {
-    const image = TrustBuddy({ pose, size: 64 });
-    assert.equal(image.type, "Image");
-    assert.equal(image.props.source, `../../assets/mascot/mascot-${pose}.png`);
-    assert.match(image.props.accessibilityLabel, /말차/);
-    assert.ok(image.props.accessibilityLabel.length > "말차".length);
-    assert.equal(image.props.accessible, true);
-    assert.equal(image.props.accessibilityRole, "image");
-    assert.equal(image.props.resizeMode, "contain");
-    assert.equal(image.props.style.width, 64);
-    assert.equal(image.props.style.height, 64);
-    assert.equal(image.props.style.flexShrink, 0);
+test("every pose shows the chosen character with one Korean image label and a fixed size", () => {
+  const chosen = { id: "cloud" };
+  const TrustBuddy = trustBuddy(chosen);
+  const labels = poses.map((pose) => {
+    const frame = TrustBuddy({ pose, size: 64 });
+    assert.equal(frame.props.accessible, true);
+    assert.equal(frame.props.accessibilityRole, "image");
+    assert.match(frame.props.accessibilityLabel, /.+말차/);
+    assert.deepEqual({ ...frame.props.style }, { width: 64, height: 64, flexShrink: 0 });
+    const [view] = frame.children;
+    assert.equal(view.type, "CharacterView");
+    assert.equal(view.props.character, chosen);
+    assert.equal(view.props.size, 64);
+    return frame.props.accessibilityLabel;
   });
-}
+  assert.equal(new Set(labels).size, poses.length);
+  const mood = (pose) => TrustBuddy({ pose }).children[0].props.mood;
+  assert.deepEqual(["celebrate", "analysis", "workout", "meal"].map(mood), ["happy", "thinking", "workout", "idle"]);
+  assert.equal(TrustBuddy({}).props.style.width, 82);
+});
 
-test("Malcha keeps the existing default size and meal pose, with distinct scene labels", () => {
-  const image = TrustBuddy({});
-  assert.equal(image.props.style.width, 82);
-  assert.equal(image.props.style.height, 82);
-  assert.equal(image.props.source, "../../assets/mascot/mascot-meal.png");
-  assert.equal(new Set(poses.map((pose) => TrustBuddy({ pose }).props.accessibilityLabel)).size, poses.length);
+test("until the saved choice is read the space is kept and no character is shown", () => {
+  const frame = trustBuddy(undefined)({ size: 70 });
+  assert.equal(frame.props.style.height, 70);
+  assert.equal(frame.children[0], null);
 });
 
 function buddyInstances(file) {
@@ -112,7 +120,7 @@ test("saved screen uses its existing celebration component without adding a seco
   assert.match(readSource("screens/SavedImpactScreen.tsx"), /<SavedImpact\s/);
 });
 
-test("login replaces the generic shield with Malcha", () => {
+test("login shows the character instead of a generic shield", () => {
   assert.ok(!readSource("screens/LoginScreen.tsx").includes("ShieldCheck"));
 });
 

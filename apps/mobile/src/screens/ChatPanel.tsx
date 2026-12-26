@@ -6,8 +6,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiClientError, getApiBaseUrl, type CalAiApiClient } from "../api";
 import { AiConsent } from "../components/AiConsent";
 import { BottomSheet } from "../components/BottomSheet";
+import { ChatCharacter } from "../components/ChatCharacter";
 import { confirmAction, Notice, OutlineButton, PrimaryButton, ui, uiColors } from "../components/ui";
-import { applyChatEvent, askQuestion, chatSuggestions, closeReply, type ChatEntry } from "../flow/chat";
+import { applyChatEvent, askQuestion, chatMood, chatSuggestions, closeReply, type ChatEntry } from "../flow/chat";
 import { localDate, mealTypeOptions, newRequestKey } from "../flow/diary";
 import { colors, freshGreen } from "../theme";
 
@@ -33,6 +34,7 @@ export function ChatPanel({ api, profileId, today, visible, topInset, aiConsente
   const [error, setError] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savedReplies, setSavedReplies] = useState<readonly string[]>([]);
+  const [cheers, setCheers] = useState(0);
   const stop = useRef<AbortController | undefined>(undefined);
   const sending = useRef(false);
   const scroll = useRef<ScrollView>(null);
@@ -137,6 +139,7 @@ export function ChatPanel({ api, profileId, today, visible, topInset, aiConsente
       // One record per reply, however often the button is pressed.
       await latestApi.current.addMeal(profileId, { name, mealType, nutrition, loggedOn: today, source: "ai_chat", idempotencyKey: `chat:${entry.id}`, chatReplyId: entry.id });
       setSavedReplies((current) => [...current, entry.id]);
+      setCheers((count) => count + 1);
       onMealSaved();
     } catch (reason) {
       setError(message(reason, "식사를 저장하지 못했어요. 다시 시도해 주세요."));
@@ -152,12 +155,18 @@ export function ChatPanel({ api, profileId, today, visible, topInset, aiConsente
     return <ScrollView contentContainerStyle={styles.consent}><AiConsent onAccept={() => onAiConsent(true)} /></ScrollView>;
   }
   if (!chat) {
-    return <View style={styles.center}>{error ? <Notice tone="error" text={error} onRetry={() => void load()} /> : <ActivityIndicator color={freshGreen.indicator} />}</View>;
+    return (
+      <View style={ui.column}>
+        <ChatCharacter mood="idle" cheers={0} visible={visible} />
+        <View style={styles.center}>{error ? <Notice tone="error" text={error} onRetry={() => void load()} /> : <ActivityIndicator color={freshGreen.indicator} />}</View>
+      </View>
+    );
   }
 
   const left = Math.max(0, chat.dailyLimit - chat.usedToday);
   return (
     <KeyboardAvoidingView style={ui.column} enabled={visible} behavior="padding" keyboardVerticalOffset={top + topInset}>
+      <ChatCharacter mood={chatMood(entries, streaming, input)} cheers={cheers} visible={visible} />
       <ScrollView ref={scroll} style={ui.column} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
         onScrollBeginDrag={() => { atBottom.current = false; }} onScrollToTop={() => { atBottom.current = false; }}
         onScrollEndDrag={({ nativeEvent }) => settle(nativeEvent)} onMomentumScrollEnd={({ nativeEvent }) => settle(nativeEvent)}

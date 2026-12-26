@@ -291,7 +291,7 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="운동 취소" onPress={() => { Keyboard.dismiss(); setDiscarding(true); }} style={styles.iconButton}>
               <X size={20} color={colors.muted} />
             </TouchableOpacity>
-          ) : <TrustBuddy size={78} pose="workout" />}
+          ) : <TrustBuddy size={78} pose="workout" still={!visible} />}
         </View>
         {resumed && session ? <Notice text="저장하지 않은 운동을 이어서 할 수 있어요." /> : null}
         {saved && !session ? <SavedSummary session={savedWorkout} /> : null}

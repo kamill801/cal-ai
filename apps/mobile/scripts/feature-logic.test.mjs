@@ -224,6 +224,17 @@ test("a dropped connection keeps what arrived, and a stopped reply is not called
   assert.equal(chat.askQuestion(unanswered, "질문", "c2").length, 2, "asking again replaces the failed question");
 });
 
+test("the chat character listens, thinks until the first words, talks, and rests again", () => {
+  let entries = chat.askQuestion([], "안녕", "c1");
+  assert.equal(chat.chatMood([], false, ""), "idle");
+  assert.equal(chat.chatMood([], false, "  "), "idle");
+  assert.equal(chat.chatMood([], false, "점심"), "listening");
+  assert.equal(chat.chatMood(entries, true, ""), "thinking");
+  entries = chat.applyChatEvent(entries, "c1", { type: "delta", text: "안녕" });
+  assert.equal(chat.chatMood(entries, true, "다음 질문"), "talking");
+  assert.equal(chat.chatMood(chat.closeReply(entries, "c1"), false, ""), "idle");
+});
+
 test("the client streams chat with consent, converts names and reports a missing AI consent", async () => {
   const sent = [];
   const answers = [
