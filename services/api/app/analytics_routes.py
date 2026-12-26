@@ -19,7 +19,7 @@ from app.services.analytics_repository import (
 from app.services.auth import AuthenticatedUser
 from app.services.coach_repository import get_coach_repository
 from app.services.persistence import PersistenceError
-from app.services.analysis_quota import analysis_quota, quota_enforced
+from app.services.analysis_quota import analysis_quota
 from app.services.persistence import get_persistence_repository
 from app.services.revenuecat import revenuecat_configured
 
@@ -87,7 +87,7 @@ def billing_status(request: Request) -> BillingStatusResponse:
     user_id = getattr(request.state, "user_id", None)
     try:
         plan, status, period_end, entitled = get_analytics_repository().billing_snapshot(user_id)
-        limited = bool(user_id) and not entitled and quota_enforced()
+        limited = bool(user_id) and not entitled
         quota = analysis_quota(
             owner_id=user_id, entitled=entitled, repository=get_persistence_repository() if limited else None
         )
