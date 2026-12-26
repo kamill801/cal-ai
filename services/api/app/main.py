@@ -66,7 +66,7 @@ from app.services.analysis_provider import (
 )
 from app.services.analysis_results import apply_manual_nutrition_override, apply_persisted_clarification, save_persisted_meal
 from app.services.analytics_repository import get_analytics_repository
-from app.services.analysis_quota import LIMIT_REACHED_CODE, analysis_quota, limit_reached_message, quota_enforced
+from app.services.analysis_quota import LIMIT_REACHED_CODE, analysis_quota, limit_reached_message
 from app.services.account_deletion import AccountDeletionError, run_account_deletion_jobs
 from app.services.claude import claude_problem
 from app.services.image_uploads import ImageUploadError, complete_presigned_image_upload, create_mock_image_upload, create_presigned_image_upload, resolve_analysis_image_reference, resolve_image_reference
@@ -560,7 +560,7 @@ def create_analysis_job(
             raise api_error(
                 status_code=403, code="ai_consent_required", message=AI_CONSENT_MESSAGE, retryable=False, kind="validation",
             )
-        if owner_id and quota_enforced():
+        if owner_id:
             _, _, _, entitled = get_analytics_repository().billing_snapshot(owner_id)
             quota = analysis_quota(owner_id=owner_id, entitled=entitled, repository=repository)
             if quota.exhausted:

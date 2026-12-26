@@ -1,9 +1,9 @@
-"""Free-plan daily photo analysis limit.
+"""Daily photo analysis limit for signed-in users, per Korean calendar day.
 
-Free users get FREE_DAILY_PHOTO_ANALYSES photo analyses per Korean calendar day
-(default 2). Pro subscribers are unlimited. The limit is only enforced while
-Play checkout is open (revenuecat_configured), so beta users are never blocked
-without a way to upgrade. Failed analyses do not count.
+While checkout is closed nobody can upgrade, so everyone shares one wider limit,
+OPEN_ACCESS_DAILY_PHOTO_ANALYSES (default 5), which only caps the AI cost. Once
+checkout opens (revenuecat_configured), free users get FREE_DAILY_PHOTO_ANALYSES
+(default 2). Pro subscribers are unlimited. Failed analyses do not count.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from app.services.revenuecat import revenuecat_configured
 
 DEFAULT_FREE_DAILY_PHOTO_ANALYSES = 2
+DEFAULT_OPEN_ACCESS_DAILY_PHOTO_ANALYSES = 5
 QUOTA_TIMEZONE = ZoneInfo("Asia/Seoul")
 LIMIT_REACHED_CODE = "daily_analysis_limit_reached"
 
@@ -36,17 +37,17 @@ class AnalysisQuota:
         return self.limit is not None and self.used >= self.limit
 
 
-def free_daily_limit() -> int:
-    raw = (os.environ.get("FREE_DAILY_PHOTO_ANALYSES") or "").strip()
+def daily_limit() -> int:
+    if revenuecat_configured():
+        return _limit("FREE_DAILY_PHOTO_ANALYSES", DEFAULT_FREE_DAILY_PHOTO_ANALYSES)
+    return _limit("OPEN_ACCESS_DAILY_PHOTO_ANALYSES", DEFAULT_OPEN_ACCESS_DAILY_PHOTO_ANALYSES)
+
+
+def _limit(name: str, default: int) -> int:
     try:
-        value = int(raw) if raw else DEFAULT_FREE_DAILY_PHOTO_ANALYSES
+        return max(0, int((os.environ.get(name) or "").strip() or default))
     except ValueError:
-        value = DEFAULT_FREE_DAILY_PHOTO_ANALYSES
-    return max(0, value)
-
-
-def quota_enforced() -> bool:
-    return revenuecat_configured()
+        return default
 
 
 def quota_exempt(owner_id: str | None) -> bool:
@@ -71,11 +72,13 @@ def next_reset_utc(now: datetime | None = None) -> datetime:
 
 
 def analysis_quota(*, owner_id: str | None, entitled: bool, repository, now: datetime | None = None) -> AnalysisQuota:
-    if not owner_id or entitled or not quota_enforced() or quota_exempt(owner_id):
+    if not owner_id or entitled or quota_exempt(owner_id):
         return AnalysisQuota(limit=None, used=0)
     used = repository.count_owner_analysis_jobs_since(owner_id, day_start_utc_iso(now))
-    return AnalysisQuota(limit=free_daily_limit(), used=used)
+    return AnalysisQuota(limit=daily_limit(), used=used)
 
 
 def limit_reached_message(limit: int) -> str:
+    if not revenuecat_configured():
+        return f"오늘 사진 분석 {limit}회를 모두 썼어요. 내일 0시부터 다시 분석할 수 있어요. 직접 입력은 계속 쓸 수 있어요."
     return f"오늘 무료 사진 분석 {limit}회를 모두 썼어요. 내일 다시 이용하거나 Pro로 제한 없이 분석할 수 있어요."

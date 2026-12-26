@@ -31,7 +31,8 @@
 - 무료 사용자는 **사진 분석을 하루 2회**까지 쓸 수 있다. Pro는 제한이 없다.
 - 하루는 한국 시간 0시에 바뀐다. 실패한 분석은 횟수에 넣지 않는다.
 - 서버가 횟수를 센다(`analysis_jobs`의 그날 기록). 3번째 요청은 `429 daily_analysis_limit_reached`로 막고, 앱은 안내 문구와 "Pro 알아보기" 버튼을 보여 준다. 플랜 화면에는 오늘 남은 횟수가 나온다.
-- 제한은 **결제가 열려 있을 때만** 걸린다(`PAYMENT_PROVIDER=revenuecat`과 웹훅 비밀값이 모두 설정된 때). 결제를 열기 전의 베타 사용자는 Pro로 올릴 방법이 없으므로 막지 않는다.
+- 이 2회 제한은 **결제가 열려 있을 때만** 걸린다(`PAYMENT_PROVIDER=revenuecat`과 웹훅 비밀값이 모두 설정된 때).
+- 결제를 열기 전에는 Pro로 올릴 방법이 없으므로 **모든 사용자가 하루 5회**까지 쓴다(2026-12-26 결정). AI 비용을 막기 위한 한도이고, 안내 문구에서 Pro를 언급하지 않는다. 서버 설정 `OPEN_ACCESS_DAILY_PHOTO_ANALYSES`로 바꾼다(기본 5).
 - 횟수는 서버 설정 `FREE_DAILY_PHOTO_ANALYSES`로 바꿀 수 있다(기본 2).
 
 ## 설정값
@@ -40,7 +41,8 @@
 |---|---|---|
 | 서버 (Vercel) | `PAYMENT_PROVIDER` | `revenuecat`. 아래 모든 준비가 끝난 뒤에만 설정한다. 설정하는 순간 결제가 열린다. |
 | 서버 (Vercel) | `REVENUECAT_WEBHOOK_SECRET` | 직접 만든 긴 무작위 문자열 |
-| 서버 (Vercel) | `FREE_DAILY_PHOTO_ANALYSES` | 선택. 무료 하루 사진 분석 횟수. 비워 두면 2. |
+| 서버 (Vercel) | `FREE_DAILY_PHOTO_ANALYSES` | 선택. 결제를 연 뒤 무료 하루 사진 분석 횟수. 비워 두면 2. |
+| 서버 (Vercel) | `OPEN_ACCESS_DAILY_PHOTO_ANALYSES` | 선택. 결제를 열기 전 모든 사용자의 하루 사진 분석 횟수. 비워 두면 5. |
 | 서버 (Vercel) | `REVENUECAT_ACCEPT_SANDBOX` | 기본값은 `false`. 라이선스 테스터 결제를 검증할 때만 잠깐 `true`로 둔다. |
 | 앱 (EAS env) | `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` | RevenueCat의 **공개** Google 키(`goog_...`). 비밀 키(`sk_...`)는 스토어 빌드 점검에서 막힌다. |
 

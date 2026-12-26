@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.services import auth
-from app.services.analysis_quota import day_start_utc_iso, next_reset_utc
+from app.services.analysis_quota import daily_limit, day_start_utc_iso, next_reset_utc
 
 client = TestClient(main.app)
 SECRET = "rc-test-webhook-secret"
@@ -24,6 +24,12 @@ def checkout_open(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PAYMENT_PROVIDER", "revenuecat")
     monkeypatch.setenv("REVENUECAT_WEBHOOK_SECRET", SECRET)
     monkeypatch.delenv("FREE_DAILY_PHOTO_ANALYSES", raising=False)
+
+
+@pytest.fixture
+def checkout_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("PAYMENT_PROVIDER", "REVENUECAT_WEBHOOK_SECRET", "OPEN_ACCESS_DAILY_PHOTO_ANALYSES", "FREE_DAILY_PHOTO_ANALYSES"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def headers(user: str) -> dict[str, str]:
@@ -80,13 +86,31 @@ def test_pro_subscriber_is_not_limited(checkout_open) -> None:
     assert status["daily_analysis_limit"] is None
 
 
-def test_limit_is_off_while_checkout_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("PAYMENT_PROVIDER", raising=False)
-    monkeypatch.delenv("REVENUECAT_WEBHOOK_SECRET", raising=False)
-    for n in range(3):
+def test_everyone_gets_five_a_day_while_checkout_is_closed(checkout_closed) -> None:
+    for n in range(5):
         assert analyze("beta-1", n).status_code == 200
     status = client.get("/v1/billing/status", headers=headers("beta-1")).json()
-    assert status["daily_analysis_limit"] is None and status["daily_analyses_used"] == 0
+    assert (status["checkout_available"], status["daily_analysis_limit"], status["daily_analyses_used"]) == (False, 5, 5)
+
+    blocked = analyze("beta-1", 5)
+    assert blocked.status_code == 429
+    detail = blocked.json()["detail"]
+    assert detail["code"] == "daily_analysis_limit_reached" and detail["retryable"] is False
+    # Nobody can buy Pro yet, so the message must not offer it.
+    assert "5회" in detail["message"] and "Pro" not in detail["message"] and "무료" not in detail["message"]
+    assert analyze("beta-2", 0).status_code == 200
+
+
+def test_closed_checkout_limit_can_be_tuned_and_exempted(checkout_closed, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPEN_ACCESS_DAILY_PHOTO_ANALYSES", "1")
+    monkeypatch.setenv("FREE_DAILY_PHOTO_ANALYSES", "3")
+    monkeypatch.setenv("ANALYSIS_QUOTA_EXEMPT_OWNER_IDS", "app-review-2")
+    assert analyze("beta-3", 0).status_code == 200
+    assert analyze("beta-3", 1).status_code == 429
+    for n in range(3):
+        assert analyze("app-review-2", n).status_code == 200
+    monkeypatch.setenv("OPEN_ACCESS_DAILY_PHOTO_ANALYSES", "many")
+    assert daily_limit() == 5
 
 
 def test_review_accounts_can_be_exempted(checkout_open, monkeypatch: pytest.MonkeyPatch) -> None:
