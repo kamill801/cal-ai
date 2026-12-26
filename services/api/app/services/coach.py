@@ -29,15 +29,17 @@ from app.coach_schemas import (
     WorkoutPlanResponse,
     WorkoutSessionResponse,
 )
+from app.chat_schemas import ChatMeal
 from app.schemas import DashboardMeal, DashboardTodayResponse, MealLogRequest, NextMealGuidance, NutrientGap, NutritionTarget, OnboardingRequest, SavedImpactResponse
 from app.services.ai_consent import ai_allowed
 from app.services.coach_common import KOREA, CoachNotFoundError, korea_today, needs_recovery_adjustment, recent_wellness, record_id, require_profile
 from app.services.coach_repository import CoachRepository, now_iso, one_connection
+from app.services.day_plan import load_day_plan, today_workout
 from app.services.diary import MEAL_KIND, current_fasting, list_direct_meals, profile_meal_records, save_direct_meal, water_day
 from app.diary_schemas import DirectMealRequest, MealNutrition
 from app.services.persistence import MealLogRecord, PersistenceRepository
 from app.services.targets import UNDERWEIGHT_BMI, bmi, nutrition_guidance
-from app.services.training import next_workout_day
+from app.services.training import current_plan, next_workout_day
 
 # A change in weight only says something about the target over a week or more, and only recently.
 ADJUSTMENT_WINDOW_DAYS = 28
@@ -80,8 +82,12 @@ def dashboard_today(
         carbs_g=max(0, profile.target.carbs_g - consumed.carbs_g),
         fat_g=max(0, profile.target.fat_g - consumed.fat_g),
     )
-    plan = repository.get_workout_plan(profile_id)
+    plan = current_plan(profile_id, repository=repository)
     sessions = repository.list_workout_sessions(profile_id)
+    decided = today_workout(
+        load_day_plan(profile_id, dashboard_date, repository), plan,
+        trained=any(session.performed_on == dashboard_date.isoformat() for session in sessions),
+    )
     latest_wellness = recent_wellness(profile_id, repository, dashboard_date)
     planned_sessions = plan.days_per_week if plan else 0
     completed_sessions = sum(1 for session in sessions if session.completed)
@@ -89,7 +95,7 @@ def dashboard_today(
     next_day = next_workout_day(plan, sessions)
     recovery_message = _recovery_message(latest_wellness)
     next_action = _next_action(
-        meal_logs=len(meal_logs), plan=plan, completed_this_week=completed_this_week,
+        meal_logs=len(meal_logs), plan=None if decided and decided.status in ("rest", "done") else plan, completed_this_week=completed_this_week,
         next_title=next_day.title if next_day else None, latest_wellness=latest_wellness,
     )
     return CoachDashboardResponse(
@@ -109,6 +115,7 @@ def dashboard_today(
             next_workout_title=next_day.title if next_day else None,
             next_workout_day_id=next_day.id if next_day else None,
             recovery_message=recovery_message,
+            today=decided,
         ),
         meals=meal_dashboard.meals,
         next_action=next_action,
@@ -131,6 +138,23 @@ def meal_facts(
         (record.response.dashboard.meals[0].name, _meal_nutrition(record, meal_repository), _record_day(record))
         for record in (profile_meal_records(profile_id, repository, meal_repository) if records is None else records)
     ]
+
+
+def meal_kinds(records: list[MealLogRecord]) -> dict[date, list[str]]:
+    kinds: dict[date, list[str]] = {}
+    for record in records:
+        kinds.setdefault(_record_day(record), []).append(record.response.dashboard.meals[0].meal_type)
+    return kinds
+
+
+def saved_meals(profile_id: str, meal_ids: set[str], *, repository: CoachRepository, meal_repository: PersistenceRepository) -> list[ChatMeal]:
+    """These meals as they are in the diary now, on whatever day; deleted ones are left out."""
+    if not meal_ids:
+        return []
+    records = [item for item in profile_meal_records(profile_id, repository, meal_repository) if item.meal_log_id in meal_ids]
+    days = {item.meal_log_id: _record_day(item) for item in records}
+    meals = _build_profile_meal_dashboard(require_profile(profile_id, repository), records, meal_repository, korea_today()).meals
+    return [ChatMeal(**meal.model_dump(), logged_on=days[meal.id]) for meal in meals]
 
 
 def _record_day(record: MealLogRecord) -> date:
@@ -247,13 +271,14 @@ def delete_meal_log(
 
 
 def direct_meal_impact(
-    profile_id: str, logged_on: date, *, repository: CoachRepository, meal_repository: PersistenceRepository,
+    profile_id: str, logged_on: date, *, repository: CoachRepository, meal_repository: PersistenceRepository, meal_log_id: str | None = None,
 ) -> SavedImpactResponse:
     profile = require_profile(profile_id, repository)
     meals = _profile_meals_for_day(profile_meal_records(profile_id, repository, meal_repository), profile_id, logged_on)
     dashboard = _build_profile_meal_dashboard(profile, meals, meal_repository, logged_on)
     return SavedImpactResponse(
         confirmation="기록했어요",
+        meal_log_id=meal_log_id,
         remaining_calories_kcal=max(0, profile.target.calories_kcal - dashboard.consumed.calories_kcal),
         next_meal_suggestion=dashboard.next_meal_guidance.explanation,
         dashboard=dashboard,
@@ -383,6 +408,7 @@ def merge_profile_meal_impact(
     guidance = dashboard.next_meal_guidance.explanation
     return SavedImpactResponse(
         confirmation=response.confirmation,
+        meal_log_id=meal_log_id,
         remaining_calories_kcal=max(0, profile.target.calories_kcal - dashboard.consumed.calories_kcal),
         next_meal_suggestion=guidance,
         dashboard=dashboard,

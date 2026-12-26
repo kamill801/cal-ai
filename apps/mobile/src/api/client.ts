@@ -450,6 +450,7 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: Ac
             session_rpe: input.sessionRpe ?? null,
             note: input.note,
             session_exercises: input.sessionExercises ? toApi(input.sessionExercises) : undefined,
+            session_title: input.sessionTitle,
             idempotency_key: input.idempotencyKey
           }
         })
@@ -511,6 +512,8 @@ export function createCalAiApiClient(baseUrl = getApiBaseUrl(), accessToken?: Ac
 }
 
 const READ_RETRY_DELAY_MS = 1000;
+/** Longer than the server may take for one answer (60 seconds). */
+const REQUEST_TIMEOUT_MS = 65_000;
 
 /** Reads only: a write that reached the server before failing must not be sent twice. */
 async function retryReadOnce<T>(send: () => Promise<T>): Promise<T> {
@@ -526,8 +529,12 @@ async function retryReadOnce<T>(send: () => Promise<T>): Promise<T> {
 
 async function request<T>(root: string, path: string, options: { method?: ApiMethod; body?: unknown } = {}, accessToken?: string): Promise<T> {
   let response: Response;
+  // iOS gives up after a minute by itself; Android would wait forever and keep the screen busy.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     response = await fetch(`${root}${path}`, {
+      signal: controller.signal,
       method: options.method ?? "GET",
       headers: {
         ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -537,6 +544,8 @@ async function request<T>(root: string, path: string, options: { method?: ApiMet
     });
   } catch {
     throw networkError();
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!response.ok) {

@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.coach_schemas import (
+    CoachProfile,
     ExercisePerformance,
     ExercisePerformanceSnapshot,
     WorkoutDay,
@@ -35,6 +36,7 @@ from app.services.coach_common import (
 )
 from app.services.coach_repository import CoachRepository, now_iso, one_connection
 from app.services.exercise_catalog import exercise_catalog, find_by_id, find_by_name
+from app.services.part_workouts import PART_LABELS, part_exercises
 from app.training_schemas import (
     REP_TARGET,
     BodyPart,
@@ -128,9 +130,6 @@ def generate_workout_plan(
     equipment = [options.equipment] if options.equipment else list(onboarding.available_equipment)
     equipment_mode = _equipment_mode(equipment)
     exercise_limit = _exercise_limit(session_minutes, recovery_adjusted)
-    sets_adjustment = _sets_adjustment(onboarding.experience_level, session_minutes, recovery_adjusted)
-    target_rir = _target_rir(onboarding.experience_level, recovery_adjusted)
-    rest_seconds = _rest_seconds(onboarding.experience_level, recovery_adjusted)
     body_focus_exercise = _body_focus_exercise(equipment_mode, latest_body_focus)
     specs = _split_day_specs(equipment_mode, options.split)
     plan_id = f"plan-{uuid4()}"
@@ -148,22 +147,9 @@ def generate_workout_plan(
                 id=f"{plan_id}-day-{index + 1}",
                 title=title if repeat == 1 else f"{title} {repeat}",
                 focus=f"{focus} · 회복 조절" if recovery_adjusted else focus,
-                exercises=[
-                    _seed_from_history(
-                        _with_catalog(WorkoutExercise(
-                            id=f"{plan_id}-exercise-{index + 1}-{exercise_index + 1}",
-                            name=name,
-                            sets=min(6, max(2, sets + sets_adjustment)),
-                            reps=reps,
-                            target_rir=target_rir,
-                            rest_seconds=rest_seconds,
-                            rationale=rationale,
-                        )),
-                        sessions,
-                        recovery_adjusted,
-                    )
-                    for exercise_index, (name, sets, reps, rationale) in enumerate(selected_exercises)
-                ],
+                exercises=_planned_exercises(
+                    f"{plan_id}-exercise-{index + 1}", selected_exercises, onboarding.experience_level, session_minutes, recovery_adjusted, sessions,
+                ),
             )
         )
 
@@ -198,6 +184,49 @@ def generate_workout_plan(
             safety_note="통증이 생기면 해당 동작을 중단하고, 부상이나 질환이 있다면 전문가에게 운동 가능 범위를 확인해 주세요.",
             generated_at=now_iso(),
         )
+    )
+
+
+def _planned_exercises(
+    id_prefix: str, specs: list[tuple[str, int, str, str]], experience_level: str, session_minutes: int, recovery_adjusted: bool,
+    sessions: list[WorkoutSessionResponse],
+) -> list[WorkoutExercise]:
+    adjustment = _sets_adjustment(experience_level, session_minutes, recovery_adjusted)
+    return [
+        _seed_from_history(
+            _with_catalog(WorkoutExercise(
+                id=f"{id_prefix}-{index}", name=name, reps=reps,
+                # Cardio is one block of minutes, not sets.
+                sets=sets if "분" in reps else min(6, max(2, sets + adjustment)),
+                target_rir=_target_rir(experience_level, recovery_adjusted), rest_seconds=_rest_seconds(experience_level, recovery_adjusted),
+                rationale=rationale,
+            )),
+            sessions,
+            recovery_adjusted,
+        )
+        for index, (name, sets, reps, rationale) in enumerate(specs, start=1)
+    ]
+
+
+def part_workout(profile: CoachProfile, part: str, *, repository: CoachRepository, today: date) -> WorkoutDay:
+    """One workout for the chosen body part, from fixed lists and the user's own records; no AI is involved."""
+    onboarding = profile.onboarding
+    sessions = _sessions(profile.profile_id, repository)
+    recovery_adjusted = needs_recovery_adjustment(recent_wellness(profile.profile_id, repository, today))
+    mode = _equipment_mode(list(onboarding.available_equipment))
+    if part == "full_body":
+        # Three full-body days take turns, so two in a row are not the same.
+        _, focus, specs = _workout_day_specs(mode)[len(sessions) % 3]
+    else:
+        focus, specs = "", part_exercises(mode, part)
+    limit = _exercise_limit(onboarding.session_minutes, recovery_adjusted)
+    return WorkoutDay(
+        id=FREE_SESSION_DAY,
+        title=f"{PART_LABELS[part]} 운동",
+        focus=focus,
+        exercises=_planned_exercises(
+            f"chat-{today.isoformat()}-{part}", specs[:limit], onboarding.experience_level, onboarding.session_minutes, recovery_adjusted, sessions,
+        ),
     )
 
 
@@ -384,7 +413,7 @@ def _session_source(profile_id: str, payload: WorkoutSessionRequest, repository:
     if payload.plan_id == routines_plan_id(profile_id):
         if payload.workout_day_id == FREE_SESSION_DAY:
             require_profile(profile_id, repository)
-            return "자유 운동", []
+            return payload.session_title or "자유 운동", []
         routine = repository.get_record(profile_id, ROUTINE_KIND, payload.workout_day_id, WorkoutRoutine)
         if routine is None:
             raise CoachNotFoundError("workout_day_not_found")

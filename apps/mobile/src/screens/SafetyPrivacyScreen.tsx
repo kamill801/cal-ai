@@ -68,8 +68,8 @@ export function SafetyPrivacyScreen({ onBack, onSignOut, onDeleteData, onDeleteA
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>사진과 기록</Text>
         <ChecklistItem title="음식 사진" body="선택한 음식 사진은 비공개 저장소에 보관하고 영양 분석에만 써요. 음식만 보이는 사진을 골라 주세요." />
-        <ChecklistItem title="분석 결과" body="칼로리와 영양값은 사진을 바탕으로 한 추정치예요. 저장 전에 음식 이름과 영양값을 직접 확인하고 수정할 수 있어요." />
-        <ChecklistItem title="AI 기능" body="사진 분석, AI 대화, 글로 계산은 처음 쓸 때 한 번 안내하고 동의를 받아요. 이름과 이메일은 AI에 보내지 않고, 코치 화면의 AI 설정에서 대화를 지우거나 AI 기능을 끌 수 있어요." />
+        <ChecklistItem title="분석 결과" body="칼로리와 영양값은 사진을 바탕으로 한 추정치예요. 대화에서 보낸 사진은 바로 기록하고, 음식 이름과 영양값은 언제든 고치거나 지울 수 있어요." />
+        <ChecklistItem title="AI 기능" body="사진 분석, AI 대화, 글로 계산은 처음 쓸 때 한 번 안내하고 동의를 받아요. 이름과 이메일은 AI에 보내지 않고, 말차 화면의 설정에서 대화를 지우거나 AI 기능을 끌 수 있어요." />
         <ChecklistItem title="건강 기록" body="동의 후 목표, 식사, 물, 공복 시간, 운동, 체중과 회복 기록을 서버에 저장하고 목표 계산과 코칭에 사용해요. 서비스 이용 분석은 별도로 선택하며 계정과 연결될 수 있어요." />
         {bodyPhotoEnabled ? <ChecklistItem title="신체 사진" body="신체 체크인 사진은 별도로 동의한 뒤 선택해서 전송해요. 신원, 질환, 외모 점수를 추정하지 않아요." /> : null}
       </View>

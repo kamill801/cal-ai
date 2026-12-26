@@ -25,6 +25,8 @@ interface TrainingProps {
   readonly api: CalAiApiClient;
   readonly profileId: string;
   readonly today: string;
+  /** Goes up each time the chat opens this screen, which then shows today's workout. */
+  readonly openedFromChat: number;
   readonly draftStore: WorkoutDraftStore;
   readonly dashboard?: CoachDashboard;
   readonly plan?: WorkoutPlan;
@@ -50,15 +52,25 @@ interface RestTimer {
   readonly deadline: number;
 }
 
+/** The day id for a workout that belongs to no plan or routine. */
+const FREE_DAY = "free";
+
 type Tab = "today" | "routines" | "records";
 type Editor = { readonly kind: "day"; readonly day: WorkoutDay } | { readonly kind: "routine"; readonly routine?: WorkoutRoutine };
 
 const tabs = [{ value: "today", label: "오늘" }, { value: "routines", label: "내 루틴" }, { value: "records", label: "기록" }] as const satisfies readonly { value: Tab; label: string }[];
 
-export function TrainingScreen({ api, profileId, today, draftStore, dashboard, plan, history, savedWorkout, status, error, visible, refreshPending, onRetry, onRefresh, onGenerate, onPlanChange, onHistoryChange, onStart, onComplete }: TrainingProps) {
+export function TrainingScreen({ api, profileId, today, openedFromChat, draftStore, dashboard, plan, history, savedWorkout, status, error, visible, refreshPending, onRetry, onRefresh, onGenerate, onPlanChange, onHistoryChange, onStart, onComplete }: TrainingProps) {
   const [tab, setTab] = useState<Tab>("today");
   const [chosenDay, setChosenDay] = useState<string>();
-  const nextDay = plan?.days.find((item) => item.id === (chosenDay ?? dashboard?.training.nextWorkoutDayId)) ?? plan?.days[(dashboard?.training.completedSessions ?? 0) % Math.max(plan.days.length, 1)];
+  // A workout put together in the chat stands in front of the plan's days, for today only.
+  const decided = dashboard?.training.today;
+  const chatDay = decided?.fromPlan ? undefined : decided?.day;
+  const days = [...(chatDay ? [chatDay] : []), ...(plan?.days ?? [])];
+  const nextDay = days.find((item) => item.id === (chosenDay ?? decided?.day?.id ?? dashboard?.training.nextWorkoutDayId)) ?? plan?.days[(dashboard?.training.completedSessions ?? 0) % Math.max(plan.days.length, 1)];
+  // A day looked at earlier must not hide a workout decided since, or stay for the next day.
+  useEffect(() => setChosenDay(undefined), [today, openedFromChat, decided?.day?.id, decided?.day?.title]);
+  useEffect(() => setTab("today"), [openedFromChat]);
   const [restored, setRestored] = useState(false);
   const [resumed, setResumed] = useState(false);
   const [session, setSession] = useState<ActiveSession>();
@@ -134,9 +146,9 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
     return () => clearInterval(ticker);
   }, [rest]);
 
-  function startWorkout(planId = plan?.id, workoutDay = nextDay) {
+  function startWorkout(planId = nextDay?.id === FREE_DAY ? routines.planId : plan?.id, workoutDay = nextDay) {
     if (!planId || !workoutDay || session || refreshPending) return;
-    setSession({ planId, day: workoutDay, startedAt: Date.now(), key: newRequestKey("workout"), added: [] });
+    setSession({ planId, day: workoutDay, startedAt: Date.now(), key: newRequestKey("workout"), added: workoutDay.id === FREE_DAY ? workoutDay.exercises.map((exercise) => exercise.id) : [] });
     setDrafts(Object.fromEntries(workoutDay.exercises.map((exercise) => [exercise.id, emptySets(exercise)])));
     setEfforts({});
     setNotes({});
@@ -152,7 +164,7 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
   }
 
   function startFreeWorkout() {
-    startWorkout(routines.planId, { id: "free", title: "자유 운동", focus: "", exercises: [] });
+    startWorkout(routines.planId, { id: FREE_DAY, title: "자유 운동", focus: "", exercises: [] });
     setPicker({});
   }
 
@@ -227,6 +239,7 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
         sessionRpe: intensity,
         note: sessionNote.trim() || undefined,
         sessionExercises,
+        sessionTitle: session.day.id === FREE_DAY ? session.day.title : undefined,
         idempotencyKey: session.key
       });
       if (!ok) return;
@@ -275,7 +288,7 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
   const startBlocked = loading || refreshPending || !restored;
   const showToday = Boolean(session) || tab === "today";
   const headline = session?.day.title ?? (tab === "routines" ? "내 루틴" : tab === "records" ? "운동 기록" : day?.title ?? "내 운동 루틴 만들기");
-  const subtitle = session ? `${completedSets}세트 완료 · ${clockTime(new Date(session.startedAt))} 시작` : tab === "today" && day ? `${day.exercises.length}개 종목 · 약 ${plan?.sessionMinutes}분` : undefined;
+  const subtitle = session ? `${completedSets}세트 완료 · ${clockTime(new Date(session.startedAt))} 시작` : tab === "today" && day ? [`${day.exercises.length}개 종목`, plan && `약 ${plan.sessionMinutes}분`].filter(Boolean).join(" · ") : undefined;
 
   return (
     <View style={styles.screen}>
@@ -302,16 +315,17 @@ export function TrainingScreen({ api, profileId, today, draftStore, dashboard, p
 
         {showToday ? (
           <>
-            {!plan && !session ? <PrimaryButton label={loading ? "계획 만드는 중" : "운동 계획 만들기"} disabled={loading} onPress={() => setPlanning(true)} /> : null}
-            {plan && !session && plan.days.length > 1 ? (
-              <View style={styles.dayChoices}><Choices label="운동할 날 고르기" options={plan.days.map((item) => ({ value: item.id, label: item.title }))} value={nextDay?.id} onChange={setChosenDay} /></View>
+            {decided?.status === "rest" && !session ? <Notice text="오늘은 쉬는 날로 해 뒀어요. 마음이 바뀌면 바로 시작해도 돼요." /> : null}
+            {!plan && !chatDay && !session ? <PrimaryButton label={loading ? "계획 만드는 중" : "운동 계획 만들기"} disabled={loading} onPress={() => setPlanning(true)} /> : null}
+            {!session && days.length > 1 ? (
+              <View style={styles.dayChoices}><Choices label="운동할 날 고르기" options={days.map((item) => ({ value: item.id, label: item.title }))} value={nextDay?.id} onChange={setChosenDay} /></View>
             ) : null}
             {day && !session ? <PrimaryButton label="운동 시작" disabled={startBlocked} onPress={() => startWorkout()} /> : null}
             {!session ? (
               <View style={styles.actionRow}>
-                {nextDay ? <OutlineButton icon={Pencil} label="종목 고치기" disabled={startBlocked} onPress={() => setEditor({ kind: "day", day: nextDay })} /> : null}
+                {nextDay && nextDay !== chatDay ? <OutlineButton icon={Pencil} label="종목 고치기" disabled={startBlocked} onPress={() => setEditor({ kind: "day", day: nextDay })} /> : null}
                 <OutlineButton icon={Play} label="자유롭게 운동하기" disabled={startBlocked} onPress={startFreeWorkout} />
-                {plan ? <OutlineButton muted label="계획 새로 만들기" disabled={startBlocked} onPress={() => setPlanning(true)} /> : null}
+                {plan || chatDay ? <OutlineButton muted label={plan ? "계획 새로 만들기" : "운동 계획 만들기"} disabled={startBlocked} onPress={() => setPlanning(true)} /> : null}
               </View>
             ) : null}
 

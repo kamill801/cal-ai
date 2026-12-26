@@ -32,7 +32,7 @@ function harness() {
   const context = {
     ...profileExports.exports, ApiClientError, isCurrent: true, scope: "fixture-owner",
     auth: { ready: true, enabled: true, session: { user: { id: "owner" } } },
-    sessionReady: true, bodyPhotoEnabled: false, appScreen: "today", coachStatus: "idle", deletionStatus: "idle",
+    sessionReady: true, bodyPhotoEnabled: false, appScreen: "chat", mainTab: "chat", coachStatus: "idle", deletionStatus: "idle",
     profileId: undefined, deletedProfileId: { current: undefined }, coachDashboard: undefined, sessionRestoreError: undefined, deletionError: undefined,
     ageRestricted: false, latestRead: { current: undefined }, loadedDay: { current: "2026-11-11" }, setToday() {}, workoutRefreshPending: false, workoutSaveInFlight: { current: false },
     accountDeletionPending: false, accountDeleted: false, accountDeletionIntent: false,

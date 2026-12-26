@@ -22,7 +22,7 @@ function load(filename) {
     return load(existsSync(path) ? path : `${path}.ts`);
   };
   const code = ts.transpileModule(readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, require: localRequire, process, fetch, URL, console, setTimeout, clearTimeout }, { filename });
+  runInNewContext(code, { module, exports: module.exports, require: localRequire, process, fetch, URL, console, setTimeout, clearTimeout, AbortController }, { filename });
   return module.exports;
 }
 
