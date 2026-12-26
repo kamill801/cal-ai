@@ -317,6 +317,7 @@ function appHarness(initialStatus, deletionIntent = false) {
     "./src/session/accountDeletionIntent": { readWebAccountDeletionIntent: () => deletionIntent, dismissWebAccountDeletionIntent() {} }
   };
   for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "CoachScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
+  overrides["./src/characters/CharacterProvider"] = { CharacterProvider: "CharacterProvider" };
   overrides["./src/components/AppBottomNav"] = { AppBottomNav: "AppBottomNav" };
   const { OwnerApp } = moduleFrom(resolve(mobile, "App.tsx"), overrides, "\nexport { OwnerApp };\n");
   const props = { auth: { ready: true, enabled: true, session: { access_token: "a", user: { id: "a" } }, currentSession: async () => props.auth.session, signOut: async () => { calls.signOut += 1; return true; } }, scope: "user:a" };

@@ -1,37 +1,27 @@
-import type { ImageSourcePropType } from "react-native";
-import { Image } from "react-native";
+import { View } from "react-native";
+import { useCharacter } from "../characters/CharacterProvider";
+import { CharacterView } from "../characters/CharacterView";
+import type { CharacterMood } from "../characters/useCharacterMotion";
 
 export type TrustBuddyPose = "welcome" | "meal" | "analysis" | "workout" | "progress" | "coach" | "celebrate";
 
-const MASCOT_SOURCES: Record<TrustBuddyPose, ImageSourcePropType> = {
-  welcome: require("../../assets/mascot/mascot-welcome.png"),
-  meal: require("../../assets/mascot/mascot-meal.png"),
-  analysis: require("../../assets/mascot/mascot-analysis.png"),
-  workout: require("../../assets/mascot/mascot-workout.png"),
-  progress: require("../../assets/mascot/mascot-progress.png"),
-  coach: require("../../assets/mascot/mascot-coach.png"),
-  celebrate: require("../../assets/mascot/mascot-celebrate.png")
+const poses: Record<TrustBuddyPose, { readonly mood: CharacterMood; readonly label: string }> = {
+  welcome: { mood: "happy", label: "첫 기록을 반갑게 맞이하는 말차" },
+  meal: { mood: "idle", label: "식사 기록을 응원하는 말차" },
+  analysis: { mood: "thinking", label: "식사를 살펴보는 말차" },
+  workout: { mood: "workout", label: "운동을 응원하는 말차" },
+  progress: { mood: "idle", label: "기록의 변화를 살펴보는 말차" },
+  coach: { mood: "idle", label: "다음 행동을 함께 정리하는 말차" },
+  celebrate: { mood: "happy", label: "기록 저장을 축하하는 말차" }
 };
 
-const ACCESSIBILITY_LABELS: Record<TrustBuddyPose, string> = {
-  welcome: "첫 기록을 반갑게 맞이하는 말차",
-  meal: "식사 기록을 응원하는 말차",
-  analysis: "돋보기로 식사를 살펴보는 말차",
-  workout: "운동을 응원하는 말차",
-  progress: "기록의 변화를 살펴보는 말차",
-  coach: "다음 행동을 함께 정리하는 말차",
-  celebrate: "기록 저장을 축하하는 말차"
-};
-
-export function TrustBuddy({ size = 82, pose = "meal" }: { readonly size?: number; readonly pose?: TrustBuddyPose }) {
+/** The character the user chose, acting out what this screen is about. */
+export function TrustBuddy({ size = 82, pose = "meal", still }: { readonly size?: number; readonly pose?: TrustBuddyPose; readonly still?: boolean }) {
+  const { character } = useCharacter();
+  const { mood, label } = poses[pose];
   return (
-    <Image
-      source={MASCOT_SOURCES[pose]}
-      resizeMode="contain"
-      style={{ width: size, height: size, flexShrink: 0 }}
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={ACCESSIBILITY_LABELS[pose]}
-    />
+    <View style={{ width: size, height: size, flexShrink: 0 }} accessible accessibilityRole="image" accessibilityLabel={label}>
+      {character ? <CharacterView character={character} size={size} mood={mood} still={still} /> : null}
+    </View>
   );
 }

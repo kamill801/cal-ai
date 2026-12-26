@@ -1,8 +1,10 @@
 import type { CoachDashboard, DashboardMeal, DashboardTodayResponse, FastingRecord, WaterDay } from "@cal-ai/shared";
-import { Camera, ChevronDown, ChevronRight, CreditCard, ImageIcon, Info, Pencil, RotateCcw, ShieldCheck, Soup, Star, Target, Trash2 } from "lucide-react-native";
+import { Camera, ChevronDown, ChevronRight, CreditCard, ImageIcon, Info, Pencil, RotateCcw, ShieldCheck, Smile, Soup, Star, Target, Trash2 } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import type { CalAiApiClient } from "../api";
+import { useCharacter } from "../characters/CharacterProvider";
+import { CharacterPicker } from "../components/CharacterPicker";
 import { confidenceLabelText } from "../components/ConfidencePill";
 import { FastingCard } from "../components/FastingCard";
 import { FlowStatusCard } from "../components/FlowStatusCard";
@@ -201,6 +203,7 @@ export function TodayDashboardScreen({
 
         <View style={styles.settings}>
           {diary ? <HomeLink icon={<Target color={homeColors.brand} size={18} />} title="목표와 내 정보" hint="칼로리·영양소·물 목표 바꾸기" onPress={diary.onOpenGoals} /> : null}
+          <CharacterLink />
           <HomeLink icon={<ShieldCheck color={homeColors.brand} size={18} />} title="개인정보·안전" hint="저장과 분석 원칙 확인" onPress={onOpenSafety} />
           {onOpenPlan ? (
             <HomeLink icon={<CreditCard color={homeColors.brand} size={18} />} title="플랜·결제" hint="무료 베타와 Pro 준비 상태 확인" onPress={onOpenPlan} />
@@ -274,6 +277,17 @@ function NutritionProgress({ label, consumed, target, color = freshGreen.indicat
     <View style={[styles.progressTrack, compact && styles.macroTrack]} accessible={percent !== undefined} accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={percent === undefined ? undefined : { min: 0, max: 100, now: percent }}>
       {percent !== undefined ? <View style={[styles.progressFill, { width: `${percent}%`, backgroundColor: color }]} /> : null}
     </View>
+  );
+}
+
+function CharacterLink() {
+  const { character } = useCharacter();
+  const [picking, setPicking] = useState(false);
+  return (
+    <>
+      <HomeLink icon={<Smile color={homeColors.brand} size={18} />} title="캐릭터 바꾸기" hint={character ? `지금 함께하는 캐릭터는 ${character.name}` : "함께할 캐릭터 고르기"} onPress={() => setPicking(true)} />
+      <CharacterPicker visible={picking} onClose={() => setPicking(false)} />
+    </>
   );
 }
 

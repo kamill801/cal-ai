@@ -44,3 +44,9 @@ export function closeReply(entries: readonly ChatEntry[], clientMessageId: strin
     return entry.text ? [{ ...entry, status: "interrupted" }] : [];
   });
 }
+
+/** What the character does: it listens while you type, thinks until the first words arrive, then talks along. */
+export function chatMood(entries: readonly ChatEntry[], streaming: boolean, input: string): "idle" | "listening" | "thinking" | "talking" {
+  if (streaming) return entries.some((entry) => entry.status === "pending" && entry.text) ? "talking" : "thinking";
+  return input.trim() ? "listening" : "idle";
+}

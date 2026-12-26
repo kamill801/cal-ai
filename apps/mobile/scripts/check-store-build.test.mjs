@@ -170,6 +170,7 @@ test("cloud archive excludes private material while preserving mobile build inpu
     "apps/mobile/node_modules/module/index.js", "apps/mobile/src/dev/smokeRunner.ts",
     "apps/mobile/assets/brand/source/icon-master.png",
     "apps/mobile/assets/mascot/source/kongbi-master.png",
+    "apps/mobile/assets/characters/source/chatgpt-sheet-20261227.png",
     "apps/mobile/scripts/kongbi-visual-preview.tsx",
   ]) assert.ok(ignore.ignores(path), `${path} must stay local`);
   for (const path of [
@@ -179,7 +180,7 @@ test("cloud archive excludes private material while preserving mobile build inpu
     "apps/mobile/plugins/with-legacy-camera-storage.cjs",
     "apps/mobile/assets/brand/app-icon.png",
     "apps/mobile/assets/brand/adaptive-foreground.png",
-    "apps/mobile/assets/mascot/mascot-meal.png",
+    "apps/mobile/assets/characters/square.png",
   ]) assert.ok(!ignore.ignores(path), `${path} is a required build input`);
 });
 

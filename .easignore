@@ -48,6 +48,7 @@ apps/admin/
 /concept.html
 apps/mobile/assets/brand/source/
 apps/mobile/assets/mascot/source/
+apps/mobile/assets/characters/source/
 apps/mobile/scripts/kongbi-visual-preview.tsx
 apps/mobile/src/dev/
 *.test.mjs
