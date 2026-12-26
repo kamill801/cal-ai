@@ -195,6 +195,21 @@ export interface MealEstimateResult {
   remainingToday: number;
 }
 
+/** A button under a question. With `action` the app opens something itself instead of sending an answer. */
+export interface ChatChoice {
+  id: string;
+  label: string;
+  action?: "camera" | "album" | "open_workout";
+  /** The meal a photo sent while this question is open belongs to. */
+  mealType?: MealType;
+}
+
+export interface ChatWorkoutNote {
+  date: string;
+  title: string;
+  exercises: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -202,7 +217,19 @@ export interface ChatMessage {
   status: "complete" | "interrupted";
   replyTo?: string;
   proposal?: MealEstimate;
+  /** Written by the app's own rules, not by the AI. */
+  fromApp?: boolean;
+  choices?: ChatChoice[];
+  /** A meal photo the user sent; the picture itself is not kept in the conversation. */
+  photo?: boolean;
+  mealId?: string;
+  workout?: ChatWorkoutNote;
   createdAt: string;
+}
+
+export interface ChatMeal extends DashboardMeal {
+  /** The diary day it is on now. */
+  loggedOn: string;
 }
 
 export interface ChatState {
@@ -212,12 +239,25 @@ export interface ChatState {
   messages: ChatMessage[];
   /** Replies whose proposed meal is in the diary now. */
   savedReplyIds: string[];
+  /** Meals recorded from this conversation as they are in the diary now; a deleted one is missing. */
+  meals: ChatMeal[];
+  /** The one question whose buttons still work. */
+  openQuestionId?: string;
+  /** The message whose workout is still today's. */
+  workoutMessageId?: string;
+}
+
+/** The user's own day and hour, so questions fit the time where they are. */
+export interface ChatMoment {
+  loggedOn: string;
+  hour: number;
 }
 
 export type ChatStreamEvent =
   | { type: "start"; messageId: string; replyId: string }
   | { type: "delta"; text: string }
-  | { type: "done"; reply: ChatMessage; usedToday: number }
+  /** `recordsChanged` when the answer set or cancelled today's workout. */
+  | { type: "done"; reply: ChatMessage; usedToday: number; recordsChanged?: boolean }
   | { type: "error"; message: string; reply?: ChatMessage; usedToday: number };
 
 export type EditableMeal = Pick<DashboardMeal, "id" | "name" | "mealType" | "eatenAt" | "caloriesKcal" | "nutrition">;

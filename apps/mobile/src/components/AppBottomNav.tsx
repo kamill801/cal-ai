@@ -1,25 +1,20 @@
-import { Camera, Dumbbell, Home, MessageCircle, TrendingUp, type LucideIcon } from "lucide-react-native";
+import { Dumbbell, MessageCircle, TrendingUp, Utensils, type LucideIcon } from "lucide-react-native";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { colors, freshGreen, spacing, typography } from "../theme";
 
-export type MainTab = "today" | "training" | "progress" | "coach";
+export type MainTab = "chat" | "today" | "training" | "progress";
 
 const tabs: readonly { readonly id: MainTab; readonly label: string; readonly icon: LucideIcon }[] = [
-  { id: "today", label: "오늘", icon: Home },
+  { id: "chat", label: "말차", icon: MessageCircle },
+  { id: "today", label: "식단", icon: Utensils },
   { id: "training", label: "운동", icon: Dumbbell },
-  { id: "progress", label: "변화", icon: TrendingUp },
-  { id: "coach", label: "코치", icon: MessageCircle }
+  { id: "progress", label: "변화", icon: TrendingUp }
 ];
 
-export function AppBottomNav({ activeTab, onSelect, onScan }: { readonly activeTab: MainTab; readonly onSelect: (tab: MainTab) => void; readonly onScan: () => void }) {
+export function AppBottomNav({ activeTab, onSelect }: { readonly activeTab: MainTab; readonly onSelect: (tab: MainTab) => void }) {
   return (
     <View style={[styles.bar, styles.quietBar]}>
-      {tabs.slice(0, 2).map((tab) => <TabButton key={tab.id} tab={tab} active={activeTab === tab.id} onPress={() => onSelect(tab.id)} />)}
-      <TouchableOpacity style={styles.tab} activeOpacity={0.86} onPress={onScan} accessibilityRole="button" accessibilityLabel="식사 사진 기록" accessibilityHint="카메라를 열어 음식 분석을 시작합니다">
-        <View style={styles.quietScanIcon}><Camera color={freshGreen.onFill} size={18} strokeWidth={2} /></View>
-        <Text style={[styles.tabLabel, styles.tabTextActive]}>기록</Text>
-      </TouchableOpacity>
-      {tabs.slice(2).map((tab) => <TabButton key={tab.id} tab={tab} active={activeTab === tab.id} onPress={() => onSelect(tab.id)} />)}
+      {tabs.map((tab) => <TabButton key={tab.id} tab={tab} active={activeTab === tab.id} onPress={() => onSelect(tab.id)} />)}
     </View>
   );
 }
@@ -37,7 +32,6 @@ function TabButton({ tab, active, onPress }: { readonly tab: (typeof tabs)[numbe
 const styles = StyleSheet.create({
   bar: { width: "100%", alignItems: "center", flexDirection: "row", borderTopColor: colors.hairline, borderTopWidth: 1, backgroundColor: colors.surface, paddingHorizontal: spacing.xs, paddingBottom: spacing.sm, paddingTop: spacing.xs, overflow: "hidden" },
   quietBar: { borderTopColor: "#e2e8e7" },
-  quietScanIcon: { width: 30, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: freshGreen.fill },
   tab: { flex: 1, minWidth: 0, minHeight: 54, alignItems: "center", justifyContent: "center", gap: 2 },
   tabIcon: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   tabLabel: { color: colors.muted, ...typography.caption },

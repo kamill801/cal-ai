@@ -1,6 +1,6 @@
 import {
   fromApi, mapApiCoachDashboard, mapApiWorkoutPlan, toApi,
-  type ApiCoachDashboard, type ApiWorkoutPlan, type CatalogExercise, type ChatState, type CoachDashboard, type CustomExerciseInput,
+  type ApiCoachDashboard, type ApiWorkoutPlan, type CatalogExercise, type ChatMoment, type ChatState, type CoachDashboard, type CustomExerciseInput,
   type DirectMealInput, type FastingState, type FavoriteMeal, type MealEstimateResult, type MealInput, type MealLibrary, type MealType,
   type NutritionTarget, type NutritionTrend, type OnboardingRequest, type ProfileSettings, type RoutineInput, type TrainingStats,
   type WaterDay, type WorkoutPlan, type WorkoutRoutines
@@ -19,9 +19,7 @@ export function createFeatureApi(call: ApiCall) {
   }
 
   return {
-    async addMeal(profileId: string, input: DirectMealInput): Promise<void> {
-      await send(profileId, "direct-meals", "POST", input);
-    },
+    addMeal: (profileId: string, input: DirectMealInput) => send<{ mealLogId?: string }>(profileId, "direct-meals", "POST", input),
     async updateMeal(profileId: string, mealId: string, input: MealInput): Promise<CoachDashboard> {
       return mapApiCoachDashboard(await call<ApiCoachDashboard>(at(profileId, `meal-logs/${id(mealId)}`), { method: "PATCH", body: toApi(input) }));
     },
@@ -61,10 +59,16 @@ export function createFeatureApi(call: ApiCall) {
     },
     getTrainingStats: (profileId: string, end: string) => send<TrainingStats>(profileId, `training-stats?end=${id(end)}`),
 
-    getChat: (profileId: string) => send<ChatState>(profileId, "chat"),
+    getChat: (profileId: string, loggedOn: string) => send<ChatState>(profileId, `chat?logged_on=${loggedOn}`),
+    /** Reads the conversation; the app's own next message is added first when there is one. */
+    checkInChat: (profileId: string, moment: ChatMoment) => send<ChatState>(profileId, "chat/check-in", "POST", moment),
+    answerChat: (profileId: string, input: ChatMoment & { questionId: string; choiceId: string }) => send<ChatState>(profileId, "chat/answers", "POST", input),
+    /** Confirms a meal that was recorded from the conversation, with what is left for the day. */
+    noteChatMeal: (profileId: string, input: ChatMoment & { mealId: string; photo: boolean; dayOver: boolean }) => send<ChatState>(profileId, "chat/meals", "POST", input),
+    undoChatWorkout: (profileId: string, loggedOn: string) => send<ChatState>(profileId, `chat/workout?logged_on=${loggedOn}`, "DELETE"),
     /** `recipient` is the company AiConsent names; the server refuses an agreement that named another one. */
     setAiConsent: (profileId: string, accepted: boolean) => send<ChatState>(profileId, "chat/consent", "PUT", { accepted, recipient: "anthropic" }),
-    clearChat: (profileId: string) => send<ChatState>(profileId, "chat", "DELETE"),
+    clearChat: (profileId: string, loggedOn: string) => send<ChatState>(profileId, `chat?logged_on=${loggedOn}`, "DELETE"),
     estimateMeal: (profileId: string, text: string, mealType: MealType) => send<MealEstimateResult>(profileId, "meal-estimates", "POST", { text, mealType })
   };
 }

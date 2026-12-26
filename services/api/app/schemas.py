@@ -295,6 +295,8 @@ class MealLogRequest(BaseModel):
 
 class SavedImpactResponse(BaseModel):
     confirmation: str
+    # The new diary entry, so the app can undo or change it. Missing in records saved before this field.
+    meal_log_id: str | None = None
     remaining_calories_kcal: int
     next_meal_suggestion: str
     dashboard: DashboardTodayResponse

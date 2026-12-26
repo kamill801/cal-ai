@@ -171,6 +171,7 @@ export interface SavedImpactViewModel {
   remainingCaloriesKcal: number;
   nextMealSuggestion: string;
   dashboard: DashboardTodayResponse;
+  mealLogId?: string;
 }
 
 export interface AnalysisJobError {
@@ -431,6 +432,7 @@ export interface ApiSavedImpact {
   confirmation: string;
   remaining_calories_kcal: number;
   next_meal_suggestion: string;
+  meal_log_id?: string | null;
 }
 
 export interface ApiSavedImpactResponse extends ApiSavedImpact {
@@ -581,7 +583,8 @@ export function mapApiSavedImpact(impact: ApiSavedImpact, dashboard: DashboardTo
     confirmation: impact.confirmation,
     remainingCaloriesKcal: impact.remaining_calories_kcal,
     nextMealSuggestion: impact.next_meal_suggestion,
-    dashboard
+    dashboard,
+    mealLogId: impact.meal_log_id ?? undefined
   };
 }
 
@@ -597,6 +600,16 @@ export interface CoachNutritionSnapshot {
   guidance: string;
 }
 
+/** What the user decided about today's workout, usually in the chat. */
+export interface TodayWorkout {
+  status: "undecided" | "planned" | "rest" | "done";
+  /** Part of the day, or a clock time like "19:00". */
+  time?: string;
+  day?: WorkoutDay;
+  /** True when `day` is one of the days of the saved plan. */
+  fromPlan: boolean;
+}
+
 export interface CoachTrainingSnapshot {
   plannedSessions: number;
   completedSessions: number;
@@ -604,6 +617,7 @@ export interface CoachTrainingSnapshot {
   nextWorkoutDayId?: string;
   nextWorkoutTitle?: string;
   recoveryMessage: string;
+  today?: TodayWorkout;
 }
 
 export interface CoachDashboard {
@@ -713,6 +727,8 @@ export interface WorkoutSessionInput {
   /** Exercises swapped in or added for this workout only. */
   sessionExercises?: RoutineExerciseInput[];
   idempotencyKey?: string;
+  /** Names a workout that belongs to no plan or routine. */
+  sessionTitle?: string;
 }
 
 export interface WorkoutDay {
@@ -845,7 +861,7 @@ export interface ApiCoachDashboard {
   profile_id: string;
   date: string;
   nutrition: { target: ApiNutritionTarget; consumed: ApiNutritionTarget; remaining: ApiNutritionTarget; protein_progress: number; guidance: string };
-  training: { planned_sessions: number; completed_sessions: number; completed_this_week?: number; next_workout_day_id?: string | null; next_workout_title?: string | null; recovery_message: string };
+  training: { planned_sessions: number; completed_sessions: number; completed_this_week?: number; next_workout_day_id?: string | null; next_workout_title?: string | null; recovery_message: string; today?: unknown };
   meals?: ApiDashboardMeal[];
   water?: unknown;
   fasting?: unknown;
@@ -1028,7 +1044,8 @@ export function mapApiCoachDashboard(value: ApiCoachDashboard): CoachDashboard {
       completedThisWeek: value.training.completed_this_week,
       nextWorkoutDayId: value.training.next_workout_day_id ?? undefined,
       nextWorkoutTitle: value.training.next_workout_title ?? undefined,
-      recoveryMessage: value.training.recovery_message
+      recoveryMessage: value.training.recovery_message,
+      today: fromApi<TodayWorkout | undefined>(value.training.today ?? undefined)
     },
     meals: (value.meals ?? []).map((meal) => ({
       id: meal.id,

@@ -13,7 +13,7 @@ const shared = resolve(root, "packages/shared/src/index.ts");
 
 function moduleFrom(file, overrides = {}, append = "") {
   const exports = {};
-  const context = { exports, React: overrides.react, process: { env: {} }, Date, Math, JSON, Promise, setInterval: (...args) => setInterval(...args).unref(), clearInterval,
+  const context = { exports, React: overrides.react, process: { env: {} }, Date, Math, JSON, Promise, setInterval: (...args) => setInterval(...args).unref(), clearInterval, setTimeout, clearTimeout, AbortController,
     require(id) {
       if (id in overrides) return overrides[id];
       if (id === "@cal-ai/shared") return moduleFrom(shared);
@@ -316,7 +316,7 @@ function appHarness(initialStatus, deletionIntent = false) {
     "./src/session/profileSession": { loadProfileId: async () => storedProfileId, clearProfileId: async () => { calls.profileClears += 1; await clearProfile(); }, saveProfileId: async () => {} },
     "./src/session/accountDeletionIntent": { readWebAccountDeletionIntent: () => deletionIntent, dismissWebAccountDeletionIntent() {} }
   };
-  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "CoachScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
+  for (const name of ["AnalyzeEvidenceScreen", "ClarificationScreen", "OnboardingScreen", "PrivacyConsentScreen", "PlanScreen", "LoginScreen", "ReviewResultScreen", "SafetyPrivacyScreen", "SavedImpactScreen", "TodayDashboardScreen", "TrainingScreen", "ProgressScreen", "ProgressTabs", "WeeklyCoachScreen", "ChatScreen", "GoalSettingsScreen", "MealEntryScreen"]) overrides[`./src/screens/${name}`] = { [name]: name };
   overrides["./src/characters/CharacterProvider"] = { CharacterProvider: "CharacterProvider" };
   overrides["./src/components/AppBottomNav"] = { AppBottomNav: "AppBottomNav" };
   const { OwnerApp } = moduleFrom(resolve(mobile, "App.tsx"), overrides, "\nexport { OwnerApp };\n");
@@ -368,7 +368,7 @@ test("only the first-use notice names Anthropic, and it says what is sent", () =
   for (const part of ["Anthropic의 AI(Claude)", "음식 사진", "직접 쓴 글", "체중", "이름과 이메일은 보내지 않아요", "동의하지 않아도", "다시 묻지 않고"]) assert.ok(text.includes(part), part);
   consent.button("개인정보처리방침 보기").props.onPress();
   assert.deepEqual(consent.opened, ["https://api.example.test/privacy"]);
-  for (const file of ["App.tsx", "src/screens/PrivacyConsentScreen.tsx", "src/screens/SafetyPrivacyScreen.tsx", "src/screens/ChatPanel.tsx", "src/screens/MealEntryScreen.tsx"]) {
+  for (const file of ["App.tsx", "src/screens/PrivacyConsentScreen.tsx", "src/screens/SafetyPrivacyScreen.tsx", "src/screens/ChatScreen.tsx", "src/screens/MealEntryScreen.tsx"]) {
     assert.doesNotMatch(readFileSync(resolve(mobile, file), "utf8"), /OpenAI|Anthropic|Claude/, file);
   }
 });
@@ -391,6 +391,8 @@ test("the first photo asks once, and agreeing opens the picker and covers every 
   const h = appHarness(clientStatus(true));
   h.profile("photo-owner");
   h.dashboard({ aiConsented: false });
+  await h.flush();
+  h.component("AppBottomNav").props.onSelect("today");
   await h.flush();
   const today = () => h.component("TodayDashboardScreen");
   today().props.onCaptureMeal();
@@ -418,18 +420,18 @@ test("the first photo asks once, and agreeing opens the picker and covers every 
   await h.flush();
   assert.equal(h.component("AiConsent"), undefined);
   assert.deepEqual(h.calls.photoPicker, ["library", "camera"]);
-  h.component("AppBottomNav").props.onSelect("coach");
+  h.component("AppBottomNav").props.onSelect("chat");
   await h.flush();
-  assert.equal(h.component("CoachScreen").props.aiConsented, true);
+  assert.equal(h.component("ChatScreen").props.aiConsented, true);
 
-  // Turned off in the coach screen, or refused by the server because another device turned it off.
-  await h.component("CoachScreen").props.onAiConsent(false);
+  // Turned off in the chat, or refused by the server because another device turned it off.
+  await h.component("ChatScreen").props.onAiConsent(false);
   await h.flush();
-  assert.equal(h.component("CoachScreen").props.aiConsented, false);
-  await h.component("CoachScreen").props.onAiConsent(true);
+  assert.equal(h.component("ChatScreen").props.aiConsented, false);
+  await h.component("ChatScreen").props.onAiConsent(true);
   h.consentRequired("ai");
   await h.flush();
-  assert.equal(h.component("CoachScreen").props.aiConsented, false);
+  assert.equal(h.component("ChatScreen").props.aiConsented, false);
   assert.ok(!h.component("PrivacyConsentScreen"));
 });
 
@@ -438,6 +440,8 @@ for (const [action, source] of [["onCaptureMeal", "camera"], ["onPickMeal", "lib
     const h = appHarness(clientStatus(true));
     h.profile("photo-owner");
     h.dashboard({ aiConsented: true });
+    await h.flush();
+    h.component("AppBottomNav").props.onSelect("today");
     await h.flush();
     let finish;
     h.photoPicker(() => new Promise((resolve) => { finish = resolve; }));
@@ -527,7 +531,7 @@ test("direct deletion intent and signed-out login never require health consent",
 
 async function openManagement(h) {
   const tree = await h.flush();
-  const dashboard = h.component("TodayDashboardScreen");
+  const dashboard = h.component("ChatScreen");
   if (dashboard) dashboard.props.onOpenSafety();
   else {
     const entry = nodes(tree).find((node) => node.type === "TouchableOpacity" && node.children.flat(Infinity).some((child) => child?.children?.includes("개인정보와 계정 관리")));
@@ -712,6 +716,8 @@ test("opening privacy settings keeps the answers being typed and a running worko
   const owner = appHarness(clientStatus(true));
   owner.profile("owner");
   await owner.flush();
+  owner.component("AppBottomNav").props.onSelect("today");
+  await owner.flush();
   owner.component("TodayDashboardScreen").props.onOpenSafety();
   await owner.flush();
   assert.ok(owner.component("SafetyPrivacyScreen"));
@@ -725,6 +731,8 @@ test("opening privacy settings keeps the answers being typed and a running worko
 test("eating a meal again keeps one key until it is saved, and says so when another day is open", async () => {
   const h = appHarness(clientStatus(true));
   h.profile("owner");
+  await h.flush();
+  h.component("AppBottomNav").props.onSelect("today");
   await h.flush();
   h.repeat(async () => { throw new h.ApiClientError({ message: "연결 오류", kind: "network", retryable: true }); });
   h.component("TodayDashboardScreen").props.onRepeatMeal("meal-1");
@@ -781,4 +789,34 @@ test("water added on an earlier day is not replaced by a read that began before 
   assert.equal((await h.flush()).dashboard.water.totalMl, 700);
   h.reads[2].resolve({ date: "2026-12-22", water: { totalMl: 700 } });
   assert.equal((await h.flush()).dashboard.water.totalMl, 700);
+});
+
+test("the app opens on the chat, and the other tabs and the way back from privacy settings follow the tab", async () => {
+  const h = appHarness(clientStatus(true));
+  h.profile("owner");
+  h.dashboard({ aiConsented: false });
+  await h.flush();
+  assert.equal(h.component("AppBottomNav").props.activeTab, "chat");
+  assert.equal(h.component("ChatScreen").props.visible, true);
+  assert.equal(h.component("AiConsent"), undefined, "the notice waits for the first use of the AI");
+  h.component("ChatScreen").props.onOpenSafety();
+  await h.flush();
+  h.component("SafetyPrivacyScreen").props.onBack();
+  await h.flush();
+  assert.equal(h.component("AppBottomNav").props.activeTab, "chat");
+
+  // A photo picked in the chat comes back to the chat instead of opening the scan screens.
+  h.photoPicker(async () => ({ status: "selected", image: { uri: "file://a.jpg", mimeType: "image/jpeg" } }));
+  const picked = await h.component("ChatScreen").props.onPickPhoto("album");
+  assert.equal(picked.uri, "file://a.jpg");
+  assert.deepEqual(h.calls.photoPicker, ["library"]);
+  await h.flush();
+  assert.equal(h.component("ChatScreen").props.visible, true);
+
+  h.component("ChatScreen").props.onOpenTraining();
+  await h.flush();
+  assert.deepEqual([h.component("AppBottomNav").props.activeTab, h.component("ChatScreen").props.visible], ["training", false]);
+  h.component("AppBottomNav").props.onSelect("progress");
+  await h.flush();
+  assert.equal(h.component("ProgressTabs").props.week.type, "WeeklyCoachScreen");
 });

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 from app.chat_schemas import MealEstimate
 from app.services.ai_errors import AnalysisProviderConfigurationError, StructuredOutputMalformedError
 from app.services.claude import Connect, FALLBACK, ask_json, claude_settings, create_client, provider_error
+from app.services.part_workouts import PART_LABELS
 
 # The hosting function stops at 60 seconds. The limit is checked whenever something arrives, so a stream can
 # run IDLE_SECONDS past STREAM_SECONDS; together they leave time to save the partial answer.
@@ -24,6 +26,8 @@ MAX_MEAL_KCAL = 5000
 # Thinking counts toward this limit too; the instructions keep the visible answer short.
 MAX_OUTPUT_TOKENS = 6000
 MEAL_TOOL = "propose_meal_record"
+WORKOUT_TOOL = "set_today_workout"
+WORKOUT_CHOICES = ("plan", *PART_LABELS, "rest", "undecided")
 
 CHAT_INSTRUCTIONS = """You are the coach inside 말차, a Korean meal and workout diary app. Reply in Korean, in
 friendly plain 해요체. Keep answers short: two to five sentences, or a short list when steps help.
@@ -44,14 +48,25 @@ professional instead. For chest pain, fainting or a serious injury, tell the use
 subject, and give the Korean suicide prevention line 109 (free, 24 hours) and 119. If a topic is unrelated to food, exercise, recovery or using the app, say briefly that you
 can help with those.
 
-You cannot change any record. When the user says they ate something and wants it recorded, or asks
-you to record it, call propose_meal_record once with an honest estimate and write one short sentence
-asking them to check it. The app then shows a button; nothing is saved until the user presses it, so
+The app itself asks some questions and confirms some records in this conversation; treat those as your
+own earlier messages. You have two tools and can change nothing else. Use at most one per answer.
+
+When the user says they ate something and wants it recorded, or asks you to record it, or answers the
+app's question about a meal by naming the food, call propose_meal_record once with an honest estimate
+and write one short sentence asking them to check it. The app then shows a button; nothing is saved until the user presses it, so
 never say it is saved. If the food or amount is too unclear to estimate, ask one short question
-instead. Do not call the tool for hypothetical meals or meals already in the records.
+instead. Do not call it for hypothetical meals or meals already in the records.
+
+When the user decides what to train today, when they will go, or that they will rest today, call
+set_today_workout once and write one short sentence first, saying you are putting it into today's
+workout. The app builds the exercises itself and shows them with an undo button, so do not list
+exercises. `choice` is the body part, "plan" for the next day of their regular plan, "rest", or
+"undecided" when they only gave a time. Do not call it for other days or for general questions about
+training; if it is unclear which body part they mean, ask one short question instead.
 """
 
 REFUSED = "이 내용에는 답하기 어려워요. 식사나 운동에 대해 물어봐 주세요."
+UNCLEAR_WORKOUT = "어떤 부위를 운동할지 한 번만 더 알려 주세요."
 UNCLEAR_MEAL = "한 번에 계산하기 어려운 식사예요. 음식과 양을 나눠서 다시 적어 주세요."
 
 ESTIMATE_INSTRUCTIONS = """You estimate nutrition from a short Korean description of one meal in a diary app.
@@ -75,11 +90,17 @@ class MealProposal:
     estimate: MealEstimate
 
 
+@dataclass(frozen=True)
+class WorkoutDecision:
+    choice: str
+    time: str | None = None
+
+
 class ChatInterruptedError(RuntimeError):
     """The provider stopped before finishing its answer."""
 
 
-ChatEvent = TextDelta | MealProposal
+ChatEvent = TextDelta | MealProposal | WorkoutDecision
 Turn = tuple[str, str]
 
 
@@ -122,6 +143,15 @@ def parse_estimate(data: Mapping[str, object], *, meal_type: str | None = None) 
         raise StructuredOutputMalformedError("meal_estimate_malformed") from exc
 
 
+def parse_workout(data: Mapping[str, object]) -> WorkoutDecision:
+    choice, time_of_day = data.get("choice"), data.get("time")
+    if choice not in WORKOUT_CHOICES:
+        raise StructuredOutputMalformedError("workout_choice_malformed")
+    # A time that cannot be read is left out; the choice itself still counts.
+    valid = isinstance(time_of_day, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time_of_day)
+    return WorkoutDecision(str(choice), str(time_of_day) if valid else None)
+
+
 class ClaudeChatProvider:
     def __init__(self, *, api_key: str, model: str, connect: Connect = create_client) -> None:
         self._api_key = api_key
@@ -144,6 +174,14 @@ class ClaudeChatProvider:
                 "strict": True,
                 "input_schema": _strict_object({
                     **_meal_fields(), "meal_type": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"]},
+                }),
+            }, {
+                "name": WORKOUT_TOOL,
+                "description": "Put today's workout, its time, or a rest day into the user's app.",
+                "strict": True,
+                "input_schema": _strict_object({
+                    "choice": {"type": "string", "enum": list(WORKOUT_CHOICES)},
+                    "time": {"type": ["string", "null"], "description": "24-hour clock such as 19:30, or null when not said"},
                 }),
             }],
             "tool_choice": {"type": "auto", "disable_parallel_tool_use": True},
@@ -168,13 +206,13 @@ class ClaudeChatProvider:
         if message.stop_reason == "refusal" and not answered:
             yield TextDelta(REFUSED)
         elif message.stop_reason == "tool_use":
-            proposed = next((block.input for block in message.content if block.type == "tool_use" and block.name == MEAL_TOOL), None)
+            tool = next(block for block in message.content if block.type == "tool_use")
             try:
-                yield MealProposal(parse_estimate(proposed))
+                yield parse_workout(tool.input) if tool.name == WORKOUT_TOOL else MealProposal(parse_estimate(tool.input))
             except StructuredOutputMalformedError:
-                # The sentence is still useful without the save card.
+                # The sentence is still useful without the card.
                 if not answered:
-                    yield TextDelta(UNCLEAR_MEAL)
+                    yield TextDelta(UNCLEAR_WORKOUT if tool.name == WORKOUT_TOOL else UNCLEAR_MEAL)
         elif message.stop_reason != "end_turn":
             # The answer or a half-written meal may be cut off, so never treat it as complete.
             raise ChatInterruptedError(f"claude_stopped_{message.stop_reason}")
@@ -213,6 +251,11 @@ class MockChatProvider:
                 name="김밥 한 줄", meal_type="lunch", calories_low=420, calories_high=560,
                 nutrition={"calories_kcal": 490, "protein_g": 14, "carbs_g": 72, "fat_g": 15}, assumption="일반 김밥 한 줄로 계산했어요.",
             ))
+            return
+        part = next((key for key, label in PART_LABELS.items() if f"{label} 운동" in question or f"{label}으로" in question), None)
+        if part or "쉴" in question:
+            yield TextDelta("오늘 운동에 넣어 둘게요." if part else "알겠어요. 오늘은 쉬는 날로 해 둘게요.")
+            yield WorkoutDecision(part or "rest", "19:00" if "7시" in question else None)
             return
         remaining = json.loads(context)["today"]["remaining"]
         for part in ("연습용 답변이에요. ", f"오늘은 약 {remaining['calories_kcal']:,}kcal와 ", f"단백질 {remaining['protein_g']}g이 남았어요."):

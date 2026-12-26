@@ -35,6 +35,7 @@ class TrainingSnapshot(BaseModel):
     next_workout_title: str | None = None
     next_workout_day_id: str | None = None
     recovery_message: str
+    today: TodayWorkout | None = None
 
 
 class CoachNextAction(BaseModel):
@@ -180,6 +181,32 @@ class WorkoutDay(BaseModel):
     exercises: list[WorkoutExercise]
 
 
+class TodayWorkout(BaseModel):
+    """What the user decided about one day's workout."""
+
+    status: Literal["undecided", "planned", "rest", "done"]
+    # "morning", "afternoon", "evening" or a clock time such as "19:30".
+    time: str | None = None
+    day: WorkoutDay | None = None
+    from_plan: bool = False
+
+
+class DayPlan(BaseModel):
+    """One day's workout decision and which questions the app already asked that day."""
+
+    id: str
+    profile_id: str
+    date: str
+    created_at: str
+    resting: bool = False
+    workout_time: str | None = None
+    plan_day_id: str | None = None
+    workout: WorkoutDay | None = None
+    workout_message_id: str | None = None
+    asked: list[str] = Field(default_factory=list)
+    open_question_id: str | None = None
+
+
 class WorkoutPlanResponse(BaseModel):
     id: str
     profile_id: str
@@ -225,6 +252,8 @@ class WorkoutSessionRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     # Exercises swapped in or added during this session only; the saved routine stays as it was.
     session_exercises: list[RoutineExerciseInput] = Field(default_factory=list, max_length=15)
+    # Names a workout that belongs to no plan or routine, such as one made in chat.
+    session_title: str | None = Field(default=None, min_length=1, max_length=40)
     # A retried save returns the first record instead of logging the workout twice.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=180)
 

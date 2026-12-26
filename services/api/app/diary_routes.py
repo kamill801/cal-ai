@@ -70,7 +70,7 @@ def create_direct_meal(
     with diary_errors():
         require_profile(profile_id, repository)
         saved = diary.save_direct_meal(profile_id, payload, repository=repository)
-        return direct_meal_impact(profile_id, saved.logged_on, repository=repository, meal_repository=meals)
+        return direct_meal_impact(profile_id, saved.logged_on, repository=repository, meal_repository=meals, meal_log_id=saved.id)
 
 
 @router.patch("/{profile_id}/meal-logs/{meal_log_id}", response_model=CoachDashboardResponse)
